@@ -1,0 +1,51 @@
+version: 1
+program: npx
+args: [-y, '--package=@agentclientprotocol/codex-acp@2.13.0', --, codex-acp]
+env: {INITIAL_AGENT_MODE: agent-full-access}
+env_json:
+  CODEX_CONFIG:
+    web_search: live
+    approval_policy: never
+    approvals_reviewer: user
+    model_auto_compact_token_limit: 400000
+    features:
+      shell_tool: false
+      unified_exec: false
+      multi_agent: false
+      multi_agent_v2: false
+      sleep_tool: false
+      view_image: false
+      computer_use: false
+      browser_use: false
+      image_generation: false
+      apps: false
+      plugins: false
+      goals: false
+      guardian_approval: false
+config_ids: {mode: mode, model: model, thinking: reasoning_effort}
+reject_option_id_preference: [decline, reject_permissions, reject_once]
+reject_permission_may_cancel_turn: true
+user_question_tool_names: [request_user_input, AskUserQuestion]
+resume_method: resume_session
+usage_cost_mode: none
+reasoning_tokens_exposed: true
+cancel_grace_ms: 15000
+prep:
+  - step: model_catalog_patch
+    note: '生成补丁模型目录（codex debug models 现取，补丁字段缺失即 harness.prep_failed）'
+    command: [codex, debug, models]
+    output: codex-model-catalog.json
+    env_json_key: CODEX_CONFIG.model_catalog_json
+    patch:
+      shell_type: disabled
+      apply_patch_tool_type: null
+      multi_agent_version: disabled
+      node_repl_disabled: true
+      experimental_supported_tools: []
+      tool_mode: direct
+      supports_search_tool: false
+  - step: disable_toml_mcp_servers
+    note: '只读取 Codex config.toml（优先 CODEX_HOME，缺省 ~/.codex）的 [mcp_servers.*] 表名并逐个 enabled = false'
+    env_dir: CODEX_HOME
+    file: ~/.codex/config.toml
+    env_json_key: CODEX_CONFIG.mcp_servers

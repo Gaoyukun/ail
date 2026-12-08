@@ -1,0 +1,21 @@
+[package]
+name = "ail-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ail-config.workspace = true
+ail-store.workspace = true
+base64.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+ail-testkit.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true

@@ -1,0 +1,129 @@
+.page {
+  display: grid;
+  align-content: start;
+}
+
+.board {
+  display: grid;
+  gap: 14px;
+  padding: 10px 12px 28px;
+}
+
+.none {
+  margin: 0 0 4px;
+  color: var(--desk-muted);
+  font-size: 13px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--desk-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.tree {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius);
+  background: var(--desk-card);
+}
+
+.treeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--desk-line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.treeHead > button.treeTitle {
+  padding: 0;
+  border: 0;
+  border-radius: var(--desk-radius-xs);
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+
+.treeHead > button.treeTitle:hover {
+  text-decoration: underline;
+}
+
+.archive {
+  margin-inline-start: auto;
+  padding: 1px 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.runs {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runs > li {
+  min-width: 0;
+}
+
+.sections {
+  display: grid;
+  gap: 14px;
+  padding: 0 12px 28px;
+}
+
+.group > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+  cursor: pointer;
+}
+
+.group > summary h3 {
+  margin: 0;
+  font: 500 15px/1.4 var(--desk-font-display);
+}
+
+.count {
+  color: var(--desk-muted);
+  font-size: 12px;
+}
+
+.groupBody {
+  display: grid;
+  gap: 14px;
+}
+
+.focused {
+  display: grid;
+}
+
+.earlier {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desk-accent-ink);
+  font-size: 12px;
+}
+
+.earlier:hover {
+  text-decoration: underline;
+}
+
+.failure {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}

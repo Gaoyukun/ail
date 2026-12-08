@@ -1,0 +1,80 @@
+[
+  {
+    "id": "dsh",
+    "first_cost": null,
+    "model": null,
+    "thought_level": "low",
+    "first_reply": "ACP-REPLAY-FIXTURE",
+    "cancel_reply": "",
+    "resumed_reply": "ACP-REPLAY-DSH-4901",
+    "tools": 1,
+    "stops": [
+      "end_turn",
+      "cancelled",
+      "end_turn"
+    ]
+  },
+  {
+    "id": "antigravity",
+    "first_cost": null,
+    "model": "gemini-4-hydrogen",
+    "thought_level": "low",
+    "first_reply": "ACP-REPLAY-FIXTURE",
+    "cancel_reply": "",
+    "resumed_reply": "ACP-REPLAY-ANTIGRAVITY-4901",
+    "tools": 3,
+    "stops": [
+      "end_turn",
+      "cancelled",
+      "end_turn"
+    ]
+  },
+  {
+    "id": "claude",
+    "first_cost": {
+      "amount": 0.000687,
+      "currency": "USD"
+    },
+    "model": "haiku",
+    "thought_level": "low",
+    "first_reply": "ACP-REPLAY-FIXTURE",
+    "cancel_reply": "",
+    "resumed_reply": "ACP-REPLAY-CLAUDE-4901",
+    "tools": 1,
+    "stops": [
+      "end_turn",
+      "cancelled",
+      "end_turn"
+    ]
+  },
+  {
+    "id": "codex",
+    "first_cost": null,
+    "model": "gpt-6-luna",
+    "thought_level": "low",
+    "first_reply": "ACP-REPLAY-FIXTURE",
+    "cancel_reply": "",
+    "resumed_reply": "ACP-REPLAY-CODEX-4901",
+    "tools": 1,
+    "stops": [
+      "end_turn",
+      "cancelled",
+      "end_turn"
+    ]
+  },
+  {
+    "id": "devin",
+    "first_cost": null,
+    "model": "swe-2-flash-medium",
+    "thought_level": "medium",
+    "first_reply": "ACP-REPLAY-FIXTURE",
+    "cancel_reply": "",
+    "resumed_reply": "ACP-REPLAY-DEVIN-4901",
+    "tools": 2,
+    "stops": [
+      "end_turn",
+      "cancelled",
+      "end_turn"
+    ]
+  }
+]

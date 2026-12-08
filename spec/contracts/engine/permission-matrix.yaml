@@ -1,0 +1,50 @@
+# (owner, Workflow.role_class?) × permissions 红线表（上游 E08 §3.7，逐字对应）。
+# 建会话时内核按此表硬校验：会话的权限集合里只要有一项在该列为 forbid，即拒绝建会话并报 PERMISSION_FORBIDDEN（带列名与权限名），零 Token。
+# 测试以 contract_engine_permission_ 开头：对 6 列 × 16 权限逐格各建一次单权限会话，断言 allow 成功、forbid 报错；
+# 另对每列用其全部 allow 权限建一次会话，断言成功且 tools/list 等于这些权限对应工具的并集（加 inspect）。
+version: 1
+columns: [worker, module_owner, architect, session, server, user]
+column_meaning:
+  worker: 'owner == workflow 且 role_class == worker'
+  module_owner: 'owner == workflow 且 role_class == module_owner'
+  architect: 'owner == workflow 且 role_class == architect'
+  session: 'owner == session（assistant_call 调起的子会话）'
+  server: 'owner == server（Router）'
+  user: 'owner == user（人类自由会话）'
+matrix:
+  workspace_read:    [allow,  allow,  allow,  allow,  allow,  allow]
+  workspace_write:   [allow,  allow,  allow,  allow,  forbid, allow]
+  goal_manage:       [forbid, forbid, forbid, forbid, allow,  forbid]
+  workflow_dispatch: [forbid, allow,  allow,  forbid, allow,  forbid]
+  module_dispatch:   [forbid, forbid, allow,  forbid, forbid, forbid]
+  workflow_control:  [forbid, allow,  allow,  forbid, allow,  forbid]
+  event_emit:        [allow,  allow,  allow,  allow,  forbid, allow]
+  assistant_call:    [allow,  allow,  allow,  forbid, forbid, allow]
+  report_review:     [allow,  allow,  allow,  forbid, forbid, allow]
+  report_present:    [allow,  allow,  allow,  allow,  forbid, allow]
+  worktree_manage:   [allow,  allow,  allow,  forbid, forbid, allow]
+  observe_board:     [allow,  allow,  allow,  allow,  allow,  allow]
+  observe_detail:    [allow,  allow,  allow,  allow,  allow,  allow]
+  observe_catalog:   [allow,  allow,  allow,  allow,  allow,  allow]
+  spec_write:        [forbid, forbid, allow,  forbid, forbid, allow]
+  workflow_verify:   [forbid, allow,  allow,  forbid, forbid, allow]
+# 权限 → 工具（spec_write 是合入关口，不对应工具；inspect(target="self") 恒可见）。
+tools_by_permission:
+  workspace_read: [view, grep, glob]
+  workspace_write: [edit, write, run, job, copy]
+  goal_manage: [goal_create, architect_replace]
+  workflow_dispatch: [workflow_dispatch]
+  module_dispatch: [module_dispatch]
+  workflow_control: [workflow_send, workflow_terminate]
+  event_emit: [event_emit]
+  assistant_call: [assistant_call]
+  report_review: [report_review]
+  report_present: [report_present]
+  worktree_manage: [worktree]
+  observe_board: [board_view]
+  observe_detail: [inspect]
+  observe_catalog: [catalog_read]
+  spec_write: []
+  workflow_verify: [workflow_verify]
+# 派生：assistant_call 调起的子会话，权限集合 = 助手预设的权限，必须同时 ⊆ 父会话的权限集合并满足 session 列；
+# 派发的子 Workflow 各节点按其 Role 预设的权限建会话，必须满足该节点所在列。违反即 PERMISSION_FORBIDDEN，零 Token。

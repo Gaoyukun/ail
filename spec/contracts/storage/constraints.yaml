@@ -1,0 +1,669 @@
+schema: 1
+expect_kinds:
+  ok: statement succeeds
+  unique: SQLITE_CONSTRAINT_UNIQUE or SQLITE_CONSTRAINT_PRIMARYKEY
+  check: SQLITE_CONSTRAINT_CHECK
+  foreign_key: SQLITE_CONSTRAINT_FOREIGNKEY
+  raise: SQLITE_CONSTRAINT_TRIGGER whose message equals the given code
+  generated: write to a generated column is rejected
+fixtures:
+  topology:
+    db: desk
+    sql: |
+      INSERT INTO clients VALUES ('pc', 'fp-pc', 1, 'online', 'windows', 'x86_64', '0.1.0', '{}', 0, 0);
+      INSERT INTO clients VALUES ('linux', 'fp-linux', 0, 'online', 'linux', 'x86_64', '0.1.0', '{}', 0, 0);
+      INSERT INTO projects (name, kind, client, default_branch, registered_at) VALUES ('main', 'main', 'pc', 'main', 0);
+      INSERT INTO projects (name, kind, client, default_branch, registered_at) VALUES ('app', 'repo', 'linux', 'main', 0);
+  epic:
+    db: desk
+    sql: |
+      INSERT INTO goals (id, kind, title, state, created_at) VALUES ('g1', 'Epic', 't', 'running', 0);
+      INSERT INTO budget_scopes VALUES ('g1/', 'g1', '', 20, 20);
+      INSERT INTO budget_scopes VALUES ('g1/store', 'g1', 'store', 20, 20);
+      INSERT INTO workflows (id, goal_id, project, role_class, graph, intent, template, closing_mode, budget_exempt, task_id, title, request, state, created_at)
+        VALUES ('w_arch', 'g1', 'app', 'architect', 'execute', 'architect', '{}', 'git_archive', 0, 'epic-1', 't', 'r', 'running', 0);
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, module_name, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at)
+        VALUES ('w_mod', 'g1', 'app', 'w_arch', 'module_owner', 'store', 'execute', 'module', '{}', 'git_archive', 0, 'g1/', 'mod-store', 't', 'r', 'running', 0);
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at)
+        VALUES ('w_impl', 'g1', 'app', 'w_mod', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 'g1/store', 'task-1', 't', 'r', 'running', 0);
+  sessions:
+    db: desk
+    sql: |
+      INSERT INTO sessions (id, owner, workflow_id, node_id, goal_id, role, permissions, harness, model, client, machine_set, interactive, cwd, status, schedulable, process_alive, task_state, created_at)
+        VALUES ('s_impl', 'workflow', 'w_impl', '0', 'g1', 'execute', '[]', 'claude', 'opus', 'linux', '["linux"]', 1, '/w', 'running', 1, 1, 'active', 0);
+      INSERT INTO sessions (id, owner, role, permissions, harness, model, client, machine_set, interactive, cwd, status, schedulable, process_alive, created_at)
+        VALUES ('s_router', 'server', 'router', '[]', 'claude', 'opus', 'pc', '["pc"]', 1, '/r', 'ready', 1, 1, 0);
+      INSERT INTO sessions (id, owner, role, permissions, harness, model, client, machine_set, interactive, cwd, status, schedulable, process_alive, created_at)
+        VALUES ('s_user', 'user', 'assistant', '[]', 'claude', 'opus', 'pc', '["pc"]', 1, '/u', 'ready', 0, 1, 0);
+  reports:
+    db: desk
+    sql: |
+      INSERT INTO reports VALUES ('r1', 'w_impl', NULL, 'R', 0);
+      INSERT INTO report_versions (report_id, version, kind, title, html_path, state, created_at) VALUES ('r1', 1, 'R', 't', 'reports/r1/1', 'waiting', 0);
+cases:
+  - id: client.single_main
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: UPDATE clients SET is_main = 1 WHERE name = 'linux';
+    expect: unique
+  - id: client.main_cannot_leave
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: UPDATE clients SET state = 'left' WHERE name = 'pc';
+    expect: check
+  - id: project.main_locked_placement
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: INSERT INTO projects (name, kind, client, default_branch, registered_at) VALUES ('p1', 'plugin', 'linux', 'main', 0);
+    expect: {raise: MAIN_LOCK_VIOLATION}
+  - id: project.plugin_locked_to_main_client
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: UPDATE projects SET kind = 'plugin' WHERE name = 'app';
+    expect: {raise: MAIN_LOCK_VIOLATION}
+  - id: project.single_main
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: INSERT INTO projects (name, kind, client, default_branch, registered_at) VALUES ('main2', 'main', 'pc', 'main', 0);
+    expect: unique
+  - id: project.main_lock_not_writable
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: UPDATE projects SET main_locked = 0 WHERE name = 'main';
+    expect: generated
+  - id: project.main_flag_cannot_move_away
+    ref: [INV18]
+    db: desk
+    given: [topology]
+    when: UPDATE clients SET is_main = 0 WHERE name = 'pc';
+    expect: {raise: MAIN_LOCK_VIOLATION}
+  - id: project.pinned_while_workflow_active
+    ref: [INV18]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE projects SET client = 'pc' WHERE name = 'app';
+    expect: {raise: PROJECT_BUSY}
+  - id: goal.kind_immutable
+    ref: [INV02]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE goals SET kind = 'Story' WHERE id = 'g1';
+    expect: {raise: FROZEN_COLUMN}
+  - id: goal.termination_irreversible
+    ref: [INV02]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE goals SET explicitly_terminated = 1, state = 'terminated', finished_at = 1 WHERE id = 'g1';
+      UPDATE goals SET explicitly_terminated = 0, state = 'running', finished_at = NULL WHERE id = 'g1';
+    expect: {raise: GOAL_TERMINATED}
+  - id: architect.single_active
+    ref: [INV02, INV03]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, role_class, graph, intent, template, closing_mode, budget_exempt, task_id, title, request, state, created_at)
+        VALUES ('w_arch2', 'g1', 'app', 'architect', 'execute', 'architect', '{}', 'git_archive', 0, 'epic-2', 't', 'r', 'queued', 0);
+    expect: unique
+  - id: architect.replace_terminates_first
+    ref: [INV10]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE workflows SET replaced = 1, state = 'terminated', finished_at = 1 WHERE id = 'w_arch';
+      INSERT INTO workflows (id, goal_id, project, replaces_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, task_id, title, request, state, created_at)
+        VALUES ('w_arch2', 'g1', 'app', 'w_arch', 'architect', 'execute', 'architect', '{}', 'git_archive', 0, 'epic-2', 't', 'r', 'queued', 1);
+    expect: ok
+  - id: replacement.edge_unique
+    ref: [INV10]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE workflows SET replaced = 1, state = 'terminated', finished_at = 1 WHERE id = 'w_arch';
+      INSERT INTO workflows (id, goal_id, project, replaces_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, task_id, title, request, state, created_at, finished_at)
+        VALUES ('w_arch2', 'g1', 'app', 'w_arch', 'architect', 'execute', 'architect', '{}', 'git_archive', 0, 'epic-2', 't', 'r', 'terminated', 1, 2);
+      INSERT INTO workflows (id, goal_id, project, replaces_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, task_id, title, request, state, created_at)
+        VALUES ('w_arch3', 'g1', 'app', 'w_arch', 'architect', 'execute', 'architect', '{}', 'git_archive', 0, 'epic-3', 't', 'r', 'queued', 2);
+    expect: unique
+  - id: module_owner.single_active
+    ref: [INV02, INV03]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, module_name, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at)
+        VALUES ('w_mod2', 'g1', 'app', 'w_arch', 'module_owner', 'store', 'execute', 'module', '{}', 'git_archive', 0, 'g1/', 'mod-store-2', 't', 'r', 'pending', 0);
+    expect: unique
+  - id: replaced.never_revives
+    ref: [INV02]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE workflows SET replaced = 1, state = 'terminated', finished_at = 1 WHERE id = 'w_impl';
+      UPDATE workflows SET state = 'running', finished_at = NULL WHERE id = 'w_impl';
+    expect: check
+  - id: replaced.flag_irreversible
+    ref: [INV02]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE workflows SET replaced = 1, state = 'terminated', finished_at = 1 WHERE id = 'w_impl';
+      UPDATE workflows SET replaced = 0 WHERE id = 'w_impl';
+    expect: {raise: FROZEN_COLUMN}
+  - id: explore.worker_only
+    ref: [INV11]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, module_name, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, title, request, state, created_at)
+        VALUES ('w_x', 'g1', 'app', 'w_arch', 'module_owner', 'ui', 'explore', 'module', '{}', 'none', 0, 'g1/', 't', 'r', 'pending', 0);
+    expect: check
+  - id: explore.no_code_merge
+    ref: [INV11]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, title, request, state, created_at)
+        VALUES ('w_x', 'g1', 'app', 'w_arch', 'worker', 'explore', 'prototype', '{}', 'git_archive', 0, 'g1/', 't', 'r', 'pending', 0);
+    expect: check
+  - id: explore.never_budget_exempt
+    ref: [INV11]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, title, request, state, created_at)
+        VALUES ('w_x', 'g1', 'app', 'w_arch', 'worker', 'explore', 'prototype', '{}', 'none', 1, 't', 'r', 'pending', 0);
+    expect: check
+  - id: budget_exempt.execute_worker_without_merge
+    ref: [INV11]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, title, request, state, created_at)
+        VALUES ('w_v', 'g1', 'app', 'w_arch', 'worker', 'execute', 'verify', '{}', 'git_archive', 1, 't', 'r', 'pending', 0);
+    expect: check
+  - id: budget_exempt.valid
+    ref: [INV11]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, title, request, state, created_at)
+        VALUES ('w_v', 'g1', 'app', 'w_arch', 'worker', 'execute', 'verify', '{}', 'none', 1, 't', 'r', 'pending', 0);
+    expect: ok
+  - id: budget.anchor_required
+    ref: [INV10]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, title, request, state, created_at)
+        VALUES ('w_y', 'g1', 'app', 'w_arch', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 't', 'r', 'pending', 0);
+    expect: {raise: BUDGET_SCOPE_ANCHOR}
+  - id: budget.anchor_frozen
+    ref: [INV10]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE workflows SET budget_scope_id = 'g1/' WHERE id = 'w_impl';
+    expect: {raise: FROZEN_COLUMN}
+  - id: budget.reparent_keeps_anchor
+    ref: [INV10]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE workflows SET parent_workflow_id = 'w_arch' WHERE id = 'w_impl';
+    expect: ok
+  - id: task.single_active_workflow
+    ref: [INV04]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at)
+        VALUES ('w_impl2', 'g1', 'app', 'w_mod', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 'g1/store', 'task-1', 't', 'r', 'pending', 0);
+    expect: unique
+  - id: task.rebind_after_done
+    ref: [INV04]
+    db: desk
+    given: [topology, epic]
+    when: |
+      UPDATE workflows SET state = 'done', closing_state = 'done', finished_at = 1 WHERE id = 'w_impl';
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at)
+        VALUES ('w_impl2', 'g1', 'app', 'w_mod', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 'g1/store', 'task-1', 't', 'r', 'pending', 1);
+    expect: ok
+  - id: task.late_binding_once
+    ref: [INV05]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, title, request, state, created_at)
+        VALUES ('w_late', 'g1', 'app', 'w_mod', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 'g1/store', 't', 'r', 'running', 0);
+      UPDATE workflows SET task_id = 'task-9' WHERE id = 'w_late';
+    expect: ok
+  - id: task.binding_frozen
+    ref: [INV05]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE workflows SET task_id = 'task-2' WHERE id = 'w_impl';
+    expect: {raise: FROZEN_COLUMN}
+  - id: task.closing_needs_task
+    ref: [INV05]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, title, request, state, created_at)
+        VALUES ('w_late', 'g1', 'app', 'w_mod', 'worker', 'execute', 'implement', '{}', 'git_archive', 0, 'g1/store', 't', 'r', 'running', 0);
+      UPDATE workflows SET closing_state = 'running' WHERE id = 'w_late';
+    expect: check
+  - id: workflow.fault_implies_failed
+    ref: [INV09]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE workflows SET fault_kind = 'driver_lost', fault_reason = 'x', fault_at = 1 WHERE id = 'w_impl';
+    expect: check
+  - id: workflow.done_requires_closing_done
+    ref: ["REQ-database §3.2"]
+    db: desk
+    given: [topology, epic]
+    when: UPDATE workflows SET state = 'done', closing_state = 'running', finished_at = 1 WHERE id = 'w_impl';
+    expect: check
+  - id: worktree.active_path_unique
+    ref: [INV04]
+    db: desk
+    given: [topology, epic]
+    when: |
+      INSERT INTO worktrees (client, path, project, branch, workflow_id, task_id, state, created_at) VALUES ('linux', '/wt/a', 'app', 'task/task-1', 'w_impl', 'task-1', 'active', 0);
+      INSERT INTO worktrees (client, path, project, branch, workflow_id, task_id, state, created_at) VALUES ('linux', '/wt/a', 'app', 'task/task-2', 'w_mod', 'task-2', 'active', 0);
+    expect: unique
+  - id: worktree.needs_host
+    ref: [INV04]
+    db: desk
+    given: [topology, epic]
+    when: INSERT INTO worktrees (client, path, project, branch, state, created_at) VALUES ('linux', '/wt/b', 'app', 'task/x', 'active', 0);
+    expect: check
+  - id: router.singleton
+    ref: [INV14]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      INSERT INTO sessions (id, owner, role, permissions, harness, model, client, machine_set, interactive, cwd, status, schedulable, process_alive, created_at)
+        VALUES ('s_router2', 'server', 'router', '[]', 'claude', 'opus', 'pc', '["pc"]', 1, '/r', 'ready', 1, 1, 0);
+    expect: unique
+  - id: chain.single_live_token
+    ref: ["E07 §1.1"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      INSERT INTO sessions (id, owner, workflow_id, node_id, goal_id, role, permissions, harness, model, client, machine_set, interactive, cwd, status, queued_at, schedulable, process_alive, task_state, created_at)
+        VALUES ('s_review', 'workflow', 'w_impl', '1', 'g1', 'execute-review', '[]', 'claude', 'opus', 'linux', '["linux"]', 1, '/w', 'queued', 0, 1, 0, 'active', 0);
+    expect: unique
+  - id: chain.handoff_single_transaction
+    ref: ["E07 §1.1"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      UPDATE sessions SET task_state = 'done', status = 'ready' WHERE id = 's_impl';
+      INSERT INTO sessions (id, owner, workflow_id, node_id, goal_id, role, permissions, harness, model, client, machine_set, interactive, cwd, status, queued_at, schedulable, process_alive, task_state, created_at)
+        VALUES ('s_review', 'workflow', 'w_impl', '1', 'g1', 'execute-review', '[]', 'claude', 'opus', 'linux', '["linux"]', 1, '/w', 'queued', 1, 1, 0, 'active', 1);
+    expect: ok
+  - id: session.stall_counters_not_negative
+    ref: ["architecture.md 3.4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET idle_wake_turns = -1 WHERE id = 's_impl';
+    expect: check
+  - id: session.report_rejections_not_negative
+    ref: ["architecture.md 3.4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET report_rejections = -1 WHERE id = 's_impl';
+    expect: check
+  - id: session.user_never_schedulable
+    ref: [INV12]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET schedulable = 1 WHERE id = 's_user';
+    expect: check
+  - id: session.script_engine_not_interactive
+    ref: [INV20]
+    db: desk
+    given: [topology]
+    when: |
+      INSERT INTO sessions (id, owner, role, permissions, harness, client, machine_set, interactive, cwd, status, schedulable, process_alive, created_at)
+        VALUES ('s_script', 'user', 'probe', '[]', 'script-engine', 'pc', '["pc"]', 1, '/s', 'ready', 0, 0, 0);
+    expect: check
+  - id: session.script_engine_no_model
+    ref: [INV20]
+    db: desk
+    given: [topology]
+    when: |
+      INSERT INTO sessions (id, owner, role, permissions, harness, model, client, machine_set, interactive, cwd, status, schedulable, process_alive, created_at)
+        VALUES ('s_script', 'user', 'probe', '[]', 'script-engine', 'opus', 'pc', '["pc"]', 0, '/s', 'ready', 0, 0, 0);
+    expect: check
+  - id: session.close_failed_keeps_process_alive
+    ref: [INV17]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET status = 'failed', close_failed = 1, process_alive = 0 WHERE id = 's_impl';
+    expect: check
+  - id: session.identity_frozen
+    ref: [INV15, INV16]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET machine_set = '["linux","pc"]' WHERE id = 's_impl';
+    expect: {raise: FROZEN_COLUMN}
+  - id: session.idle_close_needs_live_process
+    ref: ["E08 §4.2"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET process_alive = 0, idle_close_at = 1 WHERE id = 's_user';
+    expect: check
+  - id: session.idle_close_only_when_idle
+    ref: ["E08 §4.2"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET idle_close_at = 1 WHERE id = 's_impl';
+    expect: check
+  - id: session.idle_close_not_while_closing
+    ref: ["E08 §4.2"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET close_sent_at = 1, idle_close_at = 1 WHERE id = 's_user';
+    expect: check
+  - id: session.idle_close_not_after_close_failed
+    ref: [INV17]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET status = 'failed', close_failed = 1, idle_close_at = 1 WHERE id = 's_user';
+    expect: check
+  - id: session.close_in_flight_keeps_process_alive
+    ref: [INV17]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET close_sent_at = 1, process_alive = 0 WHERE id = 's_user';
+    expect: check
+  - id: session.idle_close_cycle
+    ref: ["E08 §4.2"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      UPDATE sessions SET external_session_id = 'ext-1', idle_close_at = 1800000 WHERE id = 's_user';
+      UPDATE sessions SET idle_close_at = NULL, close_sent_at = 1800000 WHERE id = 's_user';
+      UPDATE sessions SET close_sent_at = NULL, process_alive = 0 WHERE id = 's_user';
+    expect: ok
+  - id: session.configs_is_array
+    ref: [R83]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET configs = '{}' WHERE id = 's_user';
+    expect: check
+  - id: session.config_change_status_known
+    ref: [R83]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET config_change = json_object('id', 'c1', 'config_id', 'model', 'value', 'm2', 'status', 'done', 'error', NULL) WHERE id = 's_user';
+    expect: check
+  - id: session.config_change_cycle
+    ref: [R83]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      UPDATE sessions SET configs = json_array(json_object('id', 'model', 'name', 'Model', 'category', 'model', 'current', 'm1', 'options', json_array(json_object('id', 'm1', 'name', 'M1'), json_object('id', 'm2', 'name', 'M2')))) WHERE id = 's_user';
+      UPDATE sessions SET config_change = json_object('id', 'c1', 'config_id', 'model', 'value', 'm2', 'status', 'applying', 'error', NULL) WHERE id = 's_user';
+      UPDATE sessions SET configs = json_array(json_object('id', 'model', 'name', 'Model', 'category', 'model', 'current', 'm2', 'options', json_array(json_object('id', 'm1', 'name', 'M1'), json_object('id', 'm2', 'name', 'M2')))), config_change = json_object('id', 'c1', 'config_id', 'model', 'value', 'm2', 'status', 'applied', 'error', NULL) WHERE id = 's_user';
+    expect: ok
+  - id: session.quota_retry_only_while_failed
+    ref: ["E08 §4.1"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET quota_retry_at = 600000, quota_retries = 1 WHERE id = 's_user';
+    expect: check
+  - id: session.quota_retry_not_after_close_failed
+    ref: [INV17]
+    db: desk
+    given: [topology, epic, sessions]
+    when: "UPDATE sessions SET status = 'failed', close_failed = 1, error = 'CLOSE_FAILED: pid 7 survived', quota_retry_at = 600000 WHERE id = 's_user';"
+    expect: check
+  - id: session.quota_backoff_cycle
+    ref: ["E08 §4.1"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      UPDATE sessions SET status = 'failed', error = 'QUOTA_EXHAUSTED: You''ve hit your limit', quota_retry_at = 600000, quota_retries = 1 WHERE id = 's_impl';
+      UPDATE sessions SET status = 'ready', error = NULL, quota_retry_at = NULL WHERE id = 's_impl';
+      UPDATE sessions SET status = 'running' WHERE id = 's_impl';
+      UPDATE sessions SET status = 'ready', quota_retries = 0 WHERE id = 's_impl';
+    expect: ok
+  - id: turn.open_turn_has_input
+    ref: ["E02 §4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at) VALUES ('t_1', 's_user', 1, 0, 'user_message', 0, 0);
+    expect: check
+  - id: turn.completed_turn_drops_input
+    ref: ["E02 §4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at, input) VALUES ('t_1', 's_user', 1, 0, 'user_message', 0, 0, '{"blocks":[]}');
+      UPDATE turns SET ended_at = 1, outcome = 'completed', transcript_shard = (SELECT id FROM shards WHERE seq = 100) WHERE id = 't_1';
+    expect: check
+  - id: turn.one_kept_input_per_session
+    ref: ["E02 §4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at, input) VALUES ('t_1', 's_user', 1, 0, 'user_message', 0, 0, '{"blocks":[]}');
+      UPDATE turns SET ended_at = 1, outcome = 'failed', transcript_shard = (SELECT id FROM shards WHERE seq = 100) WHERE id = 't_1';
+      INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at, input) VALUES ('t_2', 's_user', 2, 0, 'resume', 0, 2, '{"blocks":[]}');
+    expect: unique
+  - id: turn.next_turn_after_clearing_input
+    ref: ["E02 §4"]
+    db: desk
+    given: [topology, epic, sessions]
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at, input) VALUES ('t_1', 's_user', 1, 0, 'user_message', 0, 0, '{"blocks":[]}');
+      UPDATE turns SET ended_at = 1, outcome = 'interrupted_restart', transcript_shard = (SELECT id FROM shards WHERE seq = 100) WHERE id = 't_1';
+      UPDATE turns SET input = NULL WHERE id = 't_1';
+      INSERT INTO turns (id, session_id, seq, context_epoch, trigger, is_postmortem, started_at, input) VALUES ('t_2', 's_user', 2, 0, 'resume', 0, 2, '{"blocks":[]}');
+    expect: ok
+  - id: report.exclusive_host
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions]
+    when: INSERT INTO reports VALUES ('r2', 'w_impl', 's_user', 'P', 0);
+    expect: check
+  - id: report.one_per_host_and_kind
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: INSERT INTO reports VALUES ('r2', 'w_impl', NULL, 'R', 0);
+    expect: unique
+  - id: report.single_waiting_version
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: INSERT INTO report_versions (report_id, version, kind, title, question, state, created_at) VALUES ('r1', 2, 'R', 't', '{}', 'waiting', 1);
+    expect: unique
+  - id: report.carrier_exclusive
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: |
+      UPDATE report_versions SET state = 'withdrawn', withdrawn_reason = 'superseded', resolved_at = 1 WHERE report_id = 'r1';
+      INSERT INTO report_versions (report_id, version, kind, title, html_path, question, state, created_at) VALUES ('r1', 2, 'R', 't', 'reports/r1/2', '{}', 'waiting', 1);
+    expect: check
+  - id: report.withdraw_needs_reason
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: UPDATE report_versions SET state = 'withdrawn', withdrawn_reason = ' ', resolved_at = 1 WHERE report_id = 'r1';
+    expect: check
+  - id: report.resolution_time
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: UPDATE report_versions SET state = 'answered', answer = '{}' WHERE report_id = 'r1';
+    expect: check
+  - id: report.share_token_unique
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: |
+      UPDATE report_versions SET share_token = 'tok' WHERE report_id = 'r1';
+      INSERT INTO reports VALUES ('r3', 'w_impl', NULL, 'P', 0);
+      INSERT INTO report_versions (report_id, version, kind, title, html_path, share_token, created_at) VALUES ('r3', 1, 'P', 't', 'reports/r3/1', 'tok', 0);
+    expect: unique
+  - id: report.kind_matches_host
+    ref: [INV13]
+    db: desk
+    given: [topology, epic, sessions, reports]
+    when: INSERT INTO report_versions (report_id, version, kind, title, html_path, created_at) VALUES ('r1', 2, 'P', 't', 'reports/r1/2', 1);
+    expect: {raise: REPORT_KIND_MISMATCH}
+  - id: event.user_is_human
+    ref: ["E05 §2"]
+    db: desk
+    given: [topology]
+    when: INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, state, created_at) VALUES ('user', 'router', 'control', 'user_request', 's', 1, 'pending', 0);
+    expect: check
+  - id: event.human_is_user
+    ref: ["E05 §2"]
+    db: desk
+    given: [topology]
+    when: INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, state, created_at) VALUES ('engine', 'human', 'engine', 'notice', 's', 1, 'pending', 0);
+    expect: check
+  - id: event.plugin_is_plugin
+    ref: ["E05 §2"]
+    db: desk
+    given: [topology]
+    when: INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, state, created_at) VALUES ('plugin', 'engine', 'mail', 'mail', 's', 1, 'pending', 0);
+    expect: check
+  - id: event.dedup_per_scope
+    ref: ["E05 §4"]
+    db: desk
+    given: [topology]
+    when: |
+      INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, dedup_key, state, created_at) VALUES ('plugin', 'plugin', 'mail', 'mail', 's', 1, 'm-1', 'pending', 0);
+      INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, dedup_key, state, created_at) VALUES ('plugin', 'plugin', 'mail', 'mail', 's', 1, 'm-1', 'pending', 1);
+    expect: unique
+  - id: event.single_size_cap
+    ref: ["E05 §4"]
+    db: desk
+    given: [topology]
+    when: INSERT INTO events (source, origin_kind, source_ref, kind, summary, bytes, state, created_at) VALUES ('plugin', 'plugin', 'mail', 'mail', 's', 8193, 'pending', 0);
+    expect: check
+  - id: shard.single_active
+    ref: ["REQ-database §3.2"]
+    db: desk
+    given: []
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at) VALUES ('transcripts', 1, 'active', 'transcripts-000001.db', 1, 0);
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at) VALUES ('transcripts', 2, 'active', 'transcripts-000002.db', 1, 1);
+    expect: unique
+  - id: shard.expired_needs_expired_at
+    ref: ["REQ-database §5.2"]
+    db: desk
+    given: []
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      UPDATE shards SET state = 'expired' WHERE log = 'transcripts' AND seq = 100;
+    expect: check
+  - id: shard.expired_at_only_when_expired
+    ref: ["REQ-database §5.2"]
+    db: desk
+    given: []
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      UPDATE shards SET expired_at = 2 WHERE log = 'transcripts' AND seq = 100;
+    expect: check
+  - id: shard.expired_keeps_seal_stats
+    ref: ["REQ-database §5.2"]
+    db: desk
+    given: []
+    when: INSERT INTO shards (log, seq, state, path, user_version, opened_at, expired_at) VALUES ('transcripts', 100, 'expired', 'archive/transcripts-000100.db', 1, 0, 2);
+    expect: check
+  - id: shard.sealed_then_expired
+    ref: ["REQ-database §5.2"]
+    db: desk
+    given: []
+    when: |
+      INSERT INTO shards (log, seq, state, path, user_version, opened_at, sealed_at, row_count, byte_count) VALUES ('transcripts', 100, 'sealed', 'archive/transcripts-000100.db', 1, 0, 1, 0, 0);
+      UPDATE shards SET state = 'expired', expired_at = 2 WHERE log = 'transcripts' AND seq = 100;
+    expect: ok
+  - id: journal.append_only
+    ref: ["REQ-database §2.1"]
+    db: desk
+    given: []
+    when: |
+      INSERT INTO journal (at, kind, summary) VALUES (0, 'workflow.done', 's');
+      UPDATE journal SET summary = 'x';
+    expect: {raise: APPEND_ONLY}
+  - id: chat.envelope_never_human
+    ref: [INV14]
+    db: transcripts
+    given: []
+    when: |
+      INSERT INTO blobs VALUES ('h', 'raw', 1, x'00');
+      INSERT INTO chat_blocks VALUES ('s1', 1, 't1', 0, 'event_envelope', 'human', 's', 'h', 0);
+    expect: check
+  - id: chat.append_only
+    ref: ["REQ-database §2.2"]
+    db: transcripts
+    given: []
+    when: |
+      INSERT INTO blobs VALUES ('h', 'raw', 1, x'00');
+      INSERT INTO chat_blocks VALUES ('s1', 1, 't1', 0, 'user_message', 'human', 's', 'h', 0);
+      DELETE FROM chat_blocks;
+    expect: {raise: APPEND_ONLY}
+  - id: span.closed_interval
+    ref: ["REQ-database §3.2"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem) VALUES ('s1', 1, 'tool_call', 'exact', 1000, 50, 1049, 'ok', 0);
+    expect: check
+  - id: span.non_negative_duration
+    ref: ["REQ-database §3.2"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem) VALUES ('s1', 1, 'tool_call', 'exact', 1000, -1, 999, 'ok', 0);
+    expect: check
+  - id: span.tokens_only_on_llm
+    ref: ["REQ-database §3.2"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem, input_tokens) VALUES ('s1', 1, 'script_exec', 'exact', 1000, 5, 1005, 'ok', 0, 10);
+    expect: check
+  - id: span.reasoning_within_output
+    ref: ["REQ-database §3.2"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem, output_tokens, reasoning_tokens) VALUES ('s1', 1, 'llm_call', 'acp_event', 1000, 5, 1005, 'ok', 0, 5, 10);
+    expect: check
+  - id: span.reasoning_needs_output
+    ref: ["REQ-database §3.2"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem, reasoning_tokens) VALUES ('s1', 1, 'llm_call', 'acp_event', 1000, 5, 1005, 'ok', 0, 3);
+    expect: check
+  - id: span.zero_duration_keeps_tokens
+    ref: ["REQ-database §4.4"]
+    db: telemetry
+    given: []
+    when: INSERT INTO spans (session_id, seq, kind, precision, started_at_ms, duration_ms, ended_at_ms, outcome, is_postmortem, input_tokens, output_tokens) VALUES ('s1', 1, 'llm_call', 'derived', 1000, 0, 1000, 'ok', 0, 7, 3);
+    expect: ok
+  - id: binding.script_engine_no_model
+    ref: [INV20]
+    db: cfg
+    given: []
+    when: INSERT INTO harness_bindings VALUES ('role', 'probe', 'script-engine', 'opus', NULL, 'pc', 0);
+    expect: check
+  - id: desk_state.json_value
+    ref: ["E01 §3"]
+    db: cfg
+    given: []
+    when: INSERT INTO desk_state VALUES ('ui', 'layout', '{not json', 1, 0);
+    expect: check

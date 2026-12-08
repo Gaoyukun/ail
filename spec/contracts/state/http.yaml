@@ -1,0 +1,508 @@
+# 接口：DeskState（cfg.db 的 desk_state 表，requirements.md R12）在 control 面的四个请求，和 /api/live 上 kind 为 desk_state 的
+# changed 通知（ail-desk；architecture.md 3.11「接口适配」）。迁自旧仓 spec/contracts/state/http.yaml（9d768e51）：路由、寻址、
+# 版本与上限都不变，迁入的外壳（web/src/host/state.ts）照旧用。改了四处：错误码是 INVALID_ARGUMENT（旧 INVALID_ARGUMENTS）；
+# 正文不合是 400（旧 422）；别的源的写是 403 ORIGIN_FORBIDDEN（control 面统一的规则，见 api/routes.yaml 的 isolation）；
+# 通知改走 /api/live 的 changed。命名空间、对象与键 Desk 都不认得，不为它们建表、加路由。
+# 存储：desk_state.key 存 <对象>/<键>（名字里不许有 /）；version 是全库的写序号，删掉再建只增不减（删除可留 value 为 JSON null
+# 的墓碑行，读时当没有，不计入每个命名空间 1000 条的上限）。只在 control 面，readonly 面读写都没有这些路由。
+# 用例名开头的圈号是旧仓 V161 的小项，只作对照。用例以 contract_state_ 开头（Rust，ail-desk 的测试经真实 HTTP 与 /api/live 执行）。
+#
+# 每条用例在一个新起的 Desk 上做（空的数据目录，版本从 0 数起），另有一个页面连着 control 面的 /api/live。
+#   请求写成 {req: "<方法> <路径>", body: <JSON 正文>}：路径照写的原样发（测试不规范化 . 和 ..），其中的 <x*N>
+#   换成 N 个 x；不写 body 是没有正文。big: N 代替 body：正文是 {"value": <字符串>}，这个字符串的 JSON 文本正好 N 个字节。
+#   origin: other 带别的源的 Origin；不写是同源。plane: readonly 是在 readonly 面上发；不写是 control 面。
+# input：
+#   before：先做的几步，照先后；答复不比，但都要成（2xx）。一步是一个请求；或 {fill: <命名空间>, count: N}：无条件写
+#           o/k1 … o/kN 共 N 条，值是 1；或 {restart: true}：停掉 Desk，用同一个数据目录再起，页面重新连上 /api/live。
+#   do：要比的那一步：一个请求；或 {parallel: [<请求>, <请求>]}：同时发；或 {restart: true}。
+# expect（只比写了的）：
+#   status、error：do 的答复的状态码，和错误答复 {code, message} 的 code。
+#   body：do 的答复的正文，只比写了的键；列表照先后逐项比、个数要一样；updated_us: int 是任一整数（是时间）。
+#   statuses：parallel 时各请求的状态码，不论先后。
+#   notices：do 之后页面在 /api/live 上收到的 kind 为 desk_state 的 changed 消息，照先后；[] 是一条也没有。
+#   reads：do 之后再发的几个 GET 和各自的答复正文，写成 {req, body}，body 同上。
+
+cases:
+- name: ① 没有的键读出 value null、version 0、updated_us null
+  input:
+    do: {req: GET /api/state/t/o/k}
+  expect:
+    status: 200
+    body: {value: null, version: 0, updated_us: null}
+
+- name: ① 整批读出整个命名空间，照对象、键排，版本是写成的先后
+  input:
+    before:
+    - {req: PUT /api/state/t/b/x, body: {value: s}}
+    - {req: PUT /api/state/t/a/y, body: {value: {n: 2}}}
+    - {req: PUT /api/state/t/a/x, body: {value: 1}}
+    - {req: PUT /api/state/u/a/x, body: {value: true}}
+    do: {req: GET /api/state/t}
+  expect:
+    status: 200
+    body:
+      entries:
+      - {object: a, key: x, value: 1, version: 3, updated_us: int}
+      - {object: a, key: y, value: {n: 2}, version: 2, updated_us: int}
+      - {object: b, key: x, value: s, version: 1, updated_us: int}
+
+- name: ① 带 objects 只读出这些对象的，重复的、没有的对象不出错
+  input:
+    before:
+    - {req: PUT /api/state/t/b/x, body: {value: s}}
+    - {req: PUT /api/state/t/a/y, body: {value: 2}}
+    - {req: PUT /api/state/t/c/x, body: {value: 3}}
+    do: {req: "GET /api/state/t?objects=b,a,b,z"}
+  expect:
+    status: 200
+    body:
+      entries:
+      - {object: a, key: y, value: 2, version: 2}
+      - {object: b, key: x, value: s, version: 1}
+
+- name: ① 单键读出值、版本和时间
+  input:
+    before:
+    - {req: PUT /api/state/t/a/y, body: {value: {n: 2}}}
+    do: {req: GET /api/state/t/a/y}
+  expect:
+    status: 200
+    body: {value: {n: 2}, version: 1, updated_us: int}
+
+- name: ① 没有记录的命名空间整批读是空的
+  input:
+    before:
+    - {req: PUT /api/state/t/a/x, body: {value: 1}}
+    do: {req: GET /api/state/nothing}
+  expect:
+    status: 200
+    body: {entries: []}
+
+- name: ② 改一个键，同对象、同命名空间的别的键的值和版本不变
+  input:
+    before:
+    - {req: PUT /api/state/t/a/x, body: {value: 1}}
+    - {req: PUT /api/state/t/a/y, body: {value: 2}}
+    - {req: PUT /api/state/t/b/x, body: {value: 3}}
+    do: {req: PUT /api/state/t/a/x, body: {value: 10}}
+  expect:
+    status: 200
+    body: {version: 4, updated_us: int}
+    reads:
+    - req: GET /api/state/t
+      body:
+        entries:
+        - {object: a, key: x, value: 10, version: 4}
+        - {object: a, key: y, value: 2, version: 2}
+        - {object: b, key: x, value: 3, version: 3}
+
+- name: ② 删一个键，同对象、同命名空间的别的键不变
+  input:
+    before:
+    - {req: PUT /api/state/t/a/x, body: {value: 1}}
+    - {req: PUT /api/state/t/a/y, body: {value: 2}}
+    - {req: PUT /api/state/t/b/x, body: {value: 3}}
+    do: {req: DELETE /api/state/t/a/y}
+  expect:
+    status: 200
+    body: {deleted: true}
+    reads:
+    - req: GET /api/state/t
+      body:
+        entries:
+        - {object: a, key: x, value: 1, version: 1}
+        - {object: b, key: x, value: 3, version: 3}
+
+- name: ③ if_version 对上才写成，答复新的版本
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 2, if_version: 1}}
+  expect:
+    status: 200
+    body: {version: 2}
+
+- name: ③ if_version 对不上是 409 STATE_CONFLICT，库里不变
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    - {req: PUT /api/state/t/o/k, body: {value: 2}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 3, if_version: 1}}
+  expect:
+    status: 409
+    error: STATE_CONFLICT
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 2, version: 2}}
+
+- name: ③ if_version 0 只在没有这一条时写成
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1, if_version: 0}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 2, if_version: 0}}
+  expect:
+    status: 409
+    error: STATE_CONFLICT
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 1, version: 1}}
+
+- name: ③ 删也可以带条件，对不上是 409 STATE_CONFLICT，库里不变
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: "DELETE /api/state/t/o/k?if_version=2"}
+  expect:
+    status: 409
+    error: STATE_CONFLICT
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 1, version: 1}}
+
+- name: ③ 带对的版本删掉
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: "DELETE /api/state/t/o/k?if_version=1"}
+  expect:
+    status: 200
+    body: {deleted: true}
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: null, version: 0}}
+
+- name: ③ 删一条本来没有的答 deleted false
+  input:
+    do: {req: DELETE /api/state/t/o/k}
+  expect:
+    status: 200
+    body: {deleted: false}
+
+- name: ③ 删掉再建出的记录版本比删掉前的大，拿删掉前的版本写不会误中
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    - {req: DELETE /api/state/t/o/k}
+    - {req: PUT /api/state/t/o/k, body: {value: 2}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 3, if_version: 1}}
+  expect:
+    status: 409
+    error: STATE_CONFLICT
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 2, version: 2}}
+
+- name: ③ 带同一 if_version 的两个并发的写只成一个
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do:
+      parallel:
+      - {req: PUT /api/state/t/o/k, body: {value: a, if_version: 1}}
+      - {req: PUT /api/state/t/o/k, body: {value: b, if_version: 1}}
+  expect:
+    statuses: [200, 409]
+    reads:
+    - {req: GET /api/state/t/o/k, body: {version: 2}}
+
+- name: ③ 两个并发的 if_version 0 的写只建成一条
+  input:
+    do:
+      parallel:
+      - {req: PUT /api/state/t/o/k, body: {value: a, if_version: 0}}
+      - {req: PUT /api/state/t/o/k, body: {value: b, if_version: 0}}
+  expect:
+    statuses: [200, 409]
+    reads:
+    - {req: GET /api/state/t/o/k, body: {version: 1}}
+
+- name: ④ 写成之后，另一个页面收到这个键的 state 通知
+  input:
+    do: {req: PUT /api/state/t/o/k, body: {value: 1}}
+  expect:
+    status: 200
+    notices:
+    - {t: changed, kind: desk_state, id: "t/o/k"}
+
+- name: ④ 真的删掉一条之后也通知
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: DELETE /api/state/t/o/k}
+  expect:
+    status: 200
+    notices:
+    - {t: changed, kind: desk_state, id: "t/o/k"}
+
+- name: ④ 被拒的写不通知
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 2, if_version: 7}}
+  expect:
+    status: 409
+    notices: []
+
+- name: ④ 删一条本来没有的不通知
+  input:
+    do: {req: DELETE /api/state/t/o/x}
+  expect:
+    status: 200
+    body: {deleted: false}
+    notices: []
+
+- name: ⑤ Desk 重启之后，值和版本不变，删掉的还是没有
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: {a: 1}}}
+    - {req: PUT /api/state/t/o/j, body: {value: 2}}
+    - {req: DELETE /api/state/t/o/j}
+    do: {restart: true}
+  expect:
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: {a: 1}, version: 1, updated_us: int}}
+    - {req: GET /api/state/t/o/j, body: {value: null, version: 0}}
+
+- name: ⑤ 重启之后新写的版本接着往上走，重新连上的页面照常收到通知
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    - {req: PUT /api/state/t/o/j, body: {value: 2}}
+    - {restart: true}
+    do: {req: PUT /api/state/t/o/x, body: {value: 3}}
+  expect:
+    status: 200
+    body: {version: 3}
+    notices:
+    - {t: changed, kind: desk_state, id: "t/o/x"}
+
+- name: ⑥ 别的源的写是 403 ORIGIN_FORBIDDEN，库里不变、不通知
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: PUT /api/state/t/o/k, body: {value: 2}, origin: other}
+  expect:
+    status: 403
+    error: ORIGIN_FORBIDDEN
+    notices: []
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 1, version: 1}}
+
+- name: ⑥ 别的源的删是 403 ORIGIN_FORBIDDEN，库里不变
+  input:
+    before:
+    - {req: PUT /api/state/t/o/k, body: {value: 1}}
+    do: {req: DELETE /api/state/t/o/k, origin: other}
+  expect:
+    status: 403
+    error: ORIGIN_FORBIDDEN
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: 1, version: 1}}
+
+- name: ⑥ 名字里有空格是 400 INVALID_ARGUMENT，库里不变、不通知
+  input:
+    do: {req: PUT /api/state/t/a%20b/k, body: {value: 1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+    notices: []
+    reads:
+    - {req: GET /api/state/t, body: {entries: []}}
+
+- name: ⑥ 名字里有中文是 400 INVALID_ARGUMENT
+  input:
+    do: {req: PUT /api/state/t/o/%E4%B8%AD, body: {value: 1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 编码进来的斜杠也是不许的字符
+  input:
+    do: {req: PUT /api/state/a%2Fb/o/k, body: {value: 1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 名字是 . 是 400 INVALID_ARGUMENT（浏览器寻址不到它）
+  input:
+    do: {req: PUT /api/state/t/./k, body: {value: 1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 名字是 .. 是 400 INVALID_ARGUMENT，读也一样
+  input:
+    do: {req: GET /api/state/t/o/..}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 名字里带点、下划线、冒号、连字符的写得成
+  input:
+    do: {req: PUT /api/state/n-1:a.b/x_1/..k, body: {value: 1}}
+  expect:
+    status: 200
+    body: {version: 1}
+
+- name: ⑥ 128 个字符的名字写得成
+  input:
+    do: {req: PUT /api/state/<n*128>/o/k, body: {value: 1}}
+  expect:
+    status: 200
+    body: {version: 1}
+
+- name: ⑥ 129 个字符是 400 INVALID_ARGUMENT
+  input:
+    do: {req: PUT /api/state/t/<o*129>/k, body: {value: 1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 按对象读时列表里的名字不合也是 400
+  input:
+    do: {req: "GET /api/state/t?objects=a,."}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 值是 null 是 400 INVALID_ARGUMENT，库里不变、不通知
+  input:
+    do: {req: PUT /api/state/t/o/k, body: {value: null}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+    notices: []
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: null, version: 0}}
+
+- name: ⑥ 正文缺 value 是 400 INVALID_ARGUMENT
+  input:
+    do: {req: PUT /api/state/t/o/k, body: {}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 正文多了别的字段是 400 INVALID_ARGUMENT
+  input:
+    do: {req: PUT /api/state/t/o/k, body: {value: 1, ttl: 5}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 写时 if_version 是负数是 400 INVALID_ARGUMENT
+  input:
+    do: {req: PUT /api/state/t/o/k, body: {value: 1, if_version: -1}}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 删时 if_version 是负数是 400 INVALID_ARGUMENT
+  input:
+    do: {req: "DELETE /api/state/t/o/k?if_version=-1"}
+  expect:
+    status: 400
+    error: INVALID_ARGUMENT
+
+- name: ⑥ 值的 JSON 文本正好 64 KiB 写得成
+  input:
+    do: {req: PUT /api/state/t/o/k, big: 65536}
+  expect:
+    status: 200
+    body: {version: 1}
+
+- name: ⑥ 多一个字节是 413 STATE_TOO_LARGE，库里不变、不通知
+  input:
+    do: {req: PUT /api/state/t/o/k, big: 65537}
+  expect:
+    status: 413
+    error: STATE_TOO_LARGE
+    notices: []
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: null, version: 0}}
+
+- name: ⑥ 命名空间满 1000 条时新加一条是 409 STATE_LIMIT，库里不变
+  input:
+    before:
+    - {fill: full, count: 1000}
+    do: {req: PUT /api/state/full/o/new, body: {value: 1}}
+  expect:
+    status: 409
+    error: STATE_LIMIT
+    reads:
+    - {req: GET /api/state/full/o/new, body: {value: null, version: 0}}
+
+- name: ⑥ 满了也能改已有的
+  input:
+    before:
+    - {fill: full, count: 1000}
+    do: {req: PUT /api/state/full/o/k1, body: {value: 2}}
+  expect:
+    status: 200
+    body: {version: 1001}
+
+- name: ⑥ 一个命名空间满了不挡别的命名空间
+  input:
+    before:
+    - {fill: full, count: 1000}
+    do: {req: PUT /api/state/other/o/k, body: {value: 1}}
+  expect:
+    status: 200
+    body: {version: 1001}
+
+- name: ⑦ 第三种状态：一个只在这里出现的命名空间写成就通知
+  input:
+    do: {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: 你好}}}
+  expect:
+    status: 200
+    body: {version: 1}
+    notices:
+    - {t: changed, kind: desk_state, id: "third:notes/doc-1/title"}
+
+- name: ⑦ 第三种状态：按对象批量读只给那几个对象的
+  input:
+    before:
+    - {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: a}}}
+    - {req: PUT /api/state/third:notes/doc-2/title, body: {value: {text: b}}}
+    - {req: PUT /api/state/third:notes/doc-2/body, body: {value: {text: c}}}
+    do: {req: "GET /api/state/third:notes?objects=doc-2"}
+  expect:
+    status: 200
+    body:
+      entries:
+      - {object: doc-2, key: body, value: {text: c}, version: 3}
+      - {object: doc-2, key: title, value: {text: b}, version: 2}
+
+- name: ⑦ 第三种状态：两个页面拿同一版本写，后到的是冲突
+  input:
+    before:
+    - {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: a}}}
+    - {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: b}, if_version: 1}}
+    do: {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: c}, if_version: 1}}
+  expect:
+    status: 409
+    error: STATE_CONFLICT
+    reads:
+    - {req: GET /api/state/third:notes/doc-1/title, body: {value: {text: b}, version: 2}}
+
+- name: ⑦ 第三种状态：Desk 重启之后还在
+  input:
+    before:
+    - {req: PUT /api/state/third:notes/doc-1/title, body: {value: {text: a}}}
+    do: {restart: true}
+  expect:
+    reads:
+    - req: GET /api/state/third:notes
+      body:
+        entries:
+        - {object: doc-1, key: title, value: {text: a}, version: 1}
+
+- name: 只在 control 面：readonly 面上整批读是 404
+  input:
+    plane: readonly
+    do: {req: GET /api/state/t}
+  expect:
+    status: 404
+
+- name: 只在 control 面：readonly 面上写是 404，库里不变
+  input:
+    plane: readonly
+    do: {req: PUT /api/state/t/o/k, body: {value: 1}}
+  expect:
+    status: 404
+    reads:
+    - {req: GET /api/state/t/o/k, body: {value: null, version: 0}}

@@ -1,0 +1,265 @@
+.panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--desk-paper);
+}
+
+.head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--desk-line);
+  background: var(--desk-card);
+}
+
+.headTop {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.state {
+  padding: 0 8px;
+  border-radius: var(--desk-radius-pill);
+  background: var(--desk-sunken);
+  color: var(--desk-ink-soft);
+  font-size: 12px;
+}
+
+.state[data-status="ready"] {
+  background: var(--desk-green-soft);
+  color: var(--desk-green-ink);
+}
+
+.state[data-status="running"],
+.state[data-status="queued"] {
+  background: var(--desk-blue-soft);
+  color: var(--desk-blue-ink);
+}
+
+.state[data-status="failed"] {
+  background: var(--desk-red-soft);
+  color: var(--desk-red);
+}
+
+.headActions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.open {
+  flex: none;
+  font-size: 12px;
+}
+
+.facts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.facts dt {
+  flex: none;
+  color: var(--desk-muted);
+}
+
+.facts dd {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.facts dd {
+  margin: 0 8px 0 0;
+}
+
+.banner {
+  margin-top: 4px;
+  padding: 6px 10px;
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-red-soft);
+  color: var(--desk-red);
+  font-size: 12px;
+}
+
+.banner strong {
+  font-weight: 400;
+}
+
+.banner pre {
+  margin: 2px 0 0;
+  font: 12px/1.45 var(--desk-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.history {
+  flex: none;
+  max-block-size: 40%;
+  overflow: auto;
+  border-bottom: 1px solid var(--desk-line);
+  background: var(--desk-card);
+  font-size: 12px;
+}
+
+.history > summary {
+  padding: 4px 12px;
+  color: var(--desk-muted);
+  cursor: pointer;
+}
+
+.history > summary:hover {
+  color: var(--desk-ink);
+}
+
+.historyBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 10px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.groupTitle {
+  margin: 0;
+  color: var(--desk-ink-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.count {
+  color: var(--desk-muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.historyRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 8px;
+  border-radius: var(--desk-radius-sm);
+  background: var(--desk-paper);
+}
+
+.eventHead {
+  color: var(--desk-accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.summary {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.link {
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--desk-accent-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.link:hover {
+  text-decoration: underline;
+}
+
+.muted {
+  margin: 0;
+  color: var(--desk-muted);
+}
+
+.drop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.drop input {
+  flex: 1;
+  min-width: 8rem;
+  font: inherit;
+}
+
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 4px 16px 8px;
+  list-style: none;
+}
+
+.queued {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 900px;
+  margin-inline: auto;
+  padding: 8px 12px;
+  border-radius: var(--desk-radius-lg);
+  background: var(--desk-accent-soft);
+  font-size: 13px;
+}
+
+.queuedFoot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.take {
+  flex: none;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.composer {
+  flex: none;
+}
+
+.composer > form {
+  padding-bottom: 10px;
+}
+
+.spacer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 0;
+  overflow: auto;
+}

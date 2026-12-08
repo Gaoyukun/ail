@@ -1,0 +1,117 @@
+# 必备结构化日志事件（R8；上游各实体「必备日志」与 REQ-database §6.1、REQ-reconstruct §7.1）。
+# 每条日志是一条 tracing 事件，带稳定的 event 名、instance 与下列字段；ail 二进制把它们写成 JSON Lines。
+# 验收 X.2：每个事件至少有一个测试触发它并断言事件名与字段齐全；stage 为该事件最晚出现的阶段。
+# level：error | warn | info。fields 只列必带字段，可以多带；字段值不得含凭据、令牌与配对码明文。
+version: 1
+events:
+  # —— Desk 启动、监听与目录（E01、REQ-database）
+  - {event: desk.listen.bound,        level: info,  fields: [plane, addr], stage: m1}
+  - {event: desk.listen.rejected,     level: error, fields: [plane, addr, code], stage: m1, note: 'WILDCARD_BIND_FORBIDDEN 或 LISTENER_ADDRESS_CONFLICT，随后退出'}
+  - {event: desk.ready,               level: info,  fields: [version, data_dir, planes], stage: m1}
+  - {event: dir.lock_conflict,        level: error, fields: [dir, code], stage: m1, note: 'DATA_DIR_LOCKED、DATA_DIR_FOREIGN、INSTANCE_MISMATCH'}
+  - {event: http.cidr_denied,         level: warn,  fields: [plane, peer_addr, path], stage: m1}
+  - {event: http.page_limit_rejected, level: warn,  fields: [route, requested, limit], stage: rc}
+  - {event: ui.shell_loaded,          level: info,  fields: [source, asset_count], stage: m1, note: 'source = embedded | uploaded（生效外壳，architecture.md 3.11）'}
+  - {event: ui.shell_accepted,        level: info,  fields: [build, commit, content_hash], stage: rc, note: 'PUT /api/ui/shell 收下并生效'}
+  - {event: ui.shell_activated,       level: info,  fields: [build, source], stage: rc, note: 'POST /api/ui/shell/activate；build 为 none 即没有外壳'}
+  - {event: ui.shell_refused,         level: warn,  fields: [target, code, reason], stage: rc, note: '上传或切换被拒；target = upload 或要切换的构建号'}
+  - {event: ui.shell_rejected,        level: error, fields: [build, code, reason], stage: rc, note: '启动时保留的上传外壳读不出或不合当前 API 契约；Desk 用内嵌外壳照常启动，GET /api/ui/shell 的 rejected 给出原因'}
+  - {event: ui.shell_reset,           level: warn,  fields: [build, activated_by, binary], stage: rc, note: '启动时生效的上传外壳是别的二进制版本切上去的：撤下、回到内嵌外壳'}
+  - {event: ui.plugin_accepted,       level: info,  fields: [plugin, version, content_hash, mode], stage: m1, note: 'mode = prebuilt | client_build，取 X-Bundle-Source'}
+  - {event: ui.plugin_rejected,       level: warn,  fields: [plugin, reason], stage: m1}
+  # —— 存储（REQ-database §6.1）
+  - {event: store.db_opened,          level: info,  fields: [db, path, user_version, journal_mode, synchronous], stage: m1}
+  - {event: store.migrated,           level: info,  fields: [db, from, to, backup_path, elapsed_ms], stage: m1}
+  - {event: store.slow_sql,           level: warn,  fields: [db, sql_digest, elapsed_ms], stage: rc}
+  - {event: store.read_timeout,       level: warn,  fields: [db, sql_digest, timeout_ms], stage: m1}
+  - {event: store.wal_large,          level: warn,  fields: [db, wal_bytes], stage: rc}
+  - {event: store.checkpoint,         level: info,  fields: [db, mode, busy, log, checkpointed], stage: m1}
+  - {event: store.rotation_started,   level: info,  fields: [log_kind, seq, trigger], stage: m1}
+  - {event: store.rotation_sealed,    level: info,  fields: [log_kind, seq, archive_path, rows, bytes, sessions_flushed, elapsed_ms], stage: m1}
+  - {event: store.sealing_resumed,    level: info,  fields: [log_kind, seq, branch], stage: m1, note: 'branch = rerun_step4 | register_archived'}
+  - {event: store.file_locked,        level: error, fields: [path, os_error, holders], stage: m1, note: 'Windows Restart Manager 查到的占用进程'}
+  - {event: store.ttl_cleanup,        level: info,  fields: [table, rows], stage: rc}
+  - {event: store.archive_expired,    level: info,  fields: [path, bytes], stage: rc}
+  - {event: telemetry.rejected,       level: warn,  fields: [reason, span_kind], stage: rc}
+  - {event: telemetry.degraded,       level: error, fields: [state, cause], stage: m1}
+  - {event: cfg.changed,              level: info,  fields: [table, key, actor], stage: m1}
+  - {event: cfg.rejected,             level: warn,  fields: [table, key, code], stage: m1}
+  # —— 跨机协议（REQ-reconstruct §7.1、E02）
+  - {event: link.handshake,           level: info,  fields: [client, proto, caps_offered, caps_accepted, binary], stage: m1}
+  - {event: link.rejected,            level: warn,  fields: [client, code, detail], stage: m1}
+  - {event: link.protocol_violation,  level: warn,  fields: [client, code, fam, t], stage: m1}
+  - {event: link.closed,              level: info,  fields: [client, reason], stage: m1}
+  - {event: link.join_paired,         level: info,  fields: [client, peer_addr], stage: m1}
+  - {event: link.join_rejected,       level: warn,  fields: [peer_addr, code], stage: m1}
+  - {event: switch.received,          level: info,  fields: [client, switch_id, version, sha256_ok, version_probe], stage: rc}
+  - {event: switch.draining,          level: info,  fields: [client, switch_id, phase, terminated_sessions, terminated_jobs], stage: rc}
+  - {event: switch.refused,           level: warn,  fields: [client, switch_id, code], stage: rc, note: 'SWITCH_NOT_SUPERVISED、SWITCH_ALREADY_ROLLED_BACK'}
+  - {event: switch.rolled_back,       level: error, fields: [client, switch_id, reason, restored_version], stage: rc}
+  - {event: switch.resumed_sessions,  level: info,  fields: [client, switch_id, sessions], stage: rc}
+  - {event: blocking.overload,        level: warn,  fields: [pool, queued, oldest_ms], stage: m1}
+  # —— 配置与项目（E04）
+  - {event: config.accepted,          level: info,  fields: [snapshot_id, commit, files], stage: m1}
+  - {event: config.rejected,          level: error, fields: [commit, errors], stage: m1, note: 'errors 每条带文件、键路径与原因码'}
+  - {event: project.ail_invalid,      level: warn,  fields: [project, missing], stage: rc}
+  - {event: context.injected,         level: info,  fields: [session_id, hits, skipped, over_budget], stage: rc}
+  - {event: project.moved,            level: info,  fields: [project, from_client, to_client], stage: rc}
+  - {event: project.busy_rejected,    level: warn,  fields: [project, op], stage: rc}
+  - {event: worktree.created,         level: info,  fields: [project, name, path, base], stage: m1}
+  - {event: worktree.landed,          level: info,  fields: [project, name, commit, dir_removed, branch_deleted], stage: m1}
+  - {event: worktree.discarded,       level: info,  fields: [project, name, dir_removed, branch_deleted], stage: m1}
+  - {event: worktree.rejected,        level: warn,  fields: [project, name, code], stage: m1, note: 'HEAD_MISMATCH、WORKTREE_DIRTY、MERGE_CONFLICT、SPEC_WRITE_DENIED、归属不符'}
+  # —— 资源（E03、REQ-reconstruct §7.1）
+  - {event: resource.hit,             level: info,  fields: [session_id, keys, source], stage: rc}
+  - {event: resource.multi_hit_rejected, level: warn, fields: [session_id, keys], stage: rc}
+  - {event: resource.queued,          level: info,  fields: [key, client, position], stage: rc}
+  - {event: resource.granted,         level: info,  fields: [key, client, session_id], stage: rc}
+  - {event: resource.released,        level: info,  fields: [key, client, next], stage: rc}
+  - {event: resource.cancelled,       level: info,  fields: [key, client, reason], stage: rc}
+  # —— 事件（E05）
+  - {event: event.ingested,           level: info,  fields: [id, source, origin_kind, kind, dedup_hit, target], stage: rc}
+  - {event: event.rejected,           level: warn,  fields: [source, kind, code, bytes], stage: rc}
+  - {event: event.batch_consumed,     level: info,  fields: [target, batch_size, bytes, consumed_turn_id], stage: rc}
+  - {event: event.migrated,           level: info,  fields: [from, to, event_ids], stage: rc}
+  - {event: event.dropped,            level: info,  fields: [event_ids, reason], stage: rc}
+  - {event: workflow.orphan_failed,   level: error, fields: [workflow_id, kind, reason], stage: rc, note: 'orphan_blocked 或 handoff_failed'}
+  # —— 目标与工作流（E06、E07）
+  - {event: goal.created,             level: info,  fields: [goal_id, kind, project, template, input_valid], stage: m1}
+  - {event: goal.transition,          level: info,  fields: [goal_id, from, to, trigger], stage: m1}
+  - {event: goal.dispatch_rejected,   level: warn,  fields: [goal_id, code], stage: rc}
+  - {event: goal.budget_raised,       level: info,  fields: [goal_id, module_name, graph, from, to], stage: rc, note: '人类经 POST /api/goals/{id}/budget 扩容，每个调高的图一条'}
+  - {event: goal.deadlock,            level: error, fields: [goal_id, workflows], stage: rc}
+  - {event: goal.cascade_terminated,  level: info,  fields: [goal_id, workflows], stage: rc}
+  - {event: goal.escalation_snapshot, level: info,  fields: [goal_id, by_module], stage: rc}
+  - {event: workflow.created,         level: info,  fields: [workflow_id, role_class, graph, budget_exempt, module_name, parent_workflow_id, basis, closing_mode], stage: m1}
+  - {event: workflow.transition,      level: info,  fields: [workflow_id, from, to, trigger], stage: m1}
+  - {event: workflow.fault,           level: warn,  fields: [workflow_id, kind, reason, action], stage: rc, note: 'action = set | cleared'}
+  - {event: workflow.closing,         level: info,  fields: [workflow_id, closing_state], stage: rc}
+  - {event: workflow.send_resolved,   level: info,  fields: [workflow_id, target_node_id, target_session_id], stage: rc}
+  - {event: workflow.chain_moved,     level: info,  fields: [workflow_id, from_node, to_node, rounds, max_rounds], stage: rc}
+  - {event: workflow.verified_commit, level: info,  fields: [workflow_id, node_id, commit, ok], stage: rc}
+  - {event: workflow.report_rejected, level: warn,  fields: [workflow_id, session_id, code], stage: m1, note: 'ail-report 缺字段、非法枚举、CONFLICTING_REPORT_STATE 等打回'}
+  - {event: workflow.driver_lost,     level: error, fields: [workflow_id, snapshot], stage: rc}
+  - {event: workflow.task_bind_rejected, level: warn, fields: [workflow_id, task_id, code], stage: rc}
+  # —— 会话（E08）
+  - {event: session.created,          level: info,  fields: [session_id, owner, role_class, graph, permissions, schedulable, task_state, harness, client], stage: m1}
+  - {event: session.rejected,         level: warn,  fields: [owner, role_class, code, permission], stage: m1, note: 'PERMISSION_FORBIDDEN、UNBOUND_HARNESS 等'}
+  - {event: session.state,            level: info,  fields: [session_id, field, from, to, trigger], stage: m1, note: 'field ∈ status | process_alive | schedulable | task_state'}
+  - {event: session.turn_ended,       level: info,  fields: [session_id, turn_id, stop, duration_ms, ttft_ms], stage: m1}
+  - {event: session.inbox,            level: info,  fields: [session_id, op, count], stage: rc}
+  - {event: session.subcall,          level: info,  fields: [call_id, parent_session_id, from, to], stage: rc}
+  - {event: session.epoch_rotated,    level: info,  fields: [session_id, epoch, snapshot_ref], stage: rc}
+  - {event: session.epoch_handoff_failed, level: warn,  fields: [session_id, epoch, reason], stage: rc, note: 'epoch 是没轮换成的纪元号（当前纪元 + 1）；会话留在当前纪元、回到 ready；reason：交接轮没以 end_turn 结束、没写交接备忘，或备忘超过 6000 字'}
+  - {event: session.close_failed,     level: error, fields: [session_id, surviving_pids], stage: m1}
+  - {event: session.resume_required,  level: warn,  fields: [session_id, reason], stage: rc}
+  - {event: session.stall_guard,      level: warn,  fields: [session_id, workflow_id, rule, count], stage: rc, note: 'architecture.md 3.4 反卡死第 2、3 条把 progress 改判 blocked；rule ∈ idle_wake_turns | wake_reports'}
+  - {event: job.silent_alert,         level: warn,  fields: [job_id, session_id, silent_ms], stage: rc, note: 'architecture.md 3.4 反卡死第 4 条：后台作业 30 分钟没有新输出，提醒归属会话'}
+  - {event: harness.boot,             level: info,  fields: [session_id, harness, adapter_version, boot_ms, resumed], stage: m1}
+  - {event: harness.prep_failed,      level: error, fields: [harness, step, reason], stage: m1, note: '如 codex 补丁模型目录缺字段'}
+  - {event: mcp.authz_denied,         level: warn,  fields: [session_id, tool, reason], stage: m1}
+  - {event: mcp.unauthorized,         level: warn,  fields: [peer], stage: m1}
+  # —— 报告（E09）
+  - {event: report.pushed,            level: info,  fields: [report_id, workflow_id, session_id, kind, version, dedup_hit], stage: rc}
+  - {event: report.rejected,          level: warn,  fields: [session_id, code], stage: rc}
+  - {event: report.withdrawn,         level: info,  fields: [report_id, reason, task_state], stage: rc}
+  - {event: report.answered,          level: info,  fields: [report_id, action, schedulable_restored], stage: rc}
+  - {event: report.share,             level: info,  fields: [report_id, version, action], stage: rc}

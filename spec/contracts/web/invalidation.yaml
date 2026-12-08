@@ -1,0 +1,73 @@
+# /api/live 的 changed{kind, id} 让工作台失效哪些查询（web/ 的失效模块；frontend.md 第 5 节）。
+# 查询按路由标识：route 是 api/routes.yaml 里的 GET 路径；scope = all 失效这条路由的全部缓存查询（不论参数），
+#   scope = id 只失效路径参数等于 changed.id 的那一条，scope = namespace 只失效 namespace 等于 changed.id 第一段的。
+# 表必须覆盖 api/live.yaml 的全部 change_kinds（测试核对两边集合相等）；表里没有的路由不经推送失效（观测类按需查询、显式刷新）。
+# 会话的 blocks 与 delta 不走查询，由对话流模块经 watch 续订（frontend.md 第 6 节「对话流」）。
+# 用例以 contract_web_invalidation_ 开头（web/ 的 Vitest，手动时钟：给定已缓存的查询，喂 changed、走过合批窗口，断言恰好 invalidated 里的被失效）。
+version: 1
+kinds:
+  clients:    [{route: /api/clients, scope: all}, {route: '/api/clients/{name}/switches', scope: id}]
+  artifacts:  [{route: /api/artifacts, scope: all}]
+  sessions:   [{route: /api/sessions, scope: all}]
+  session:    [{route: '/api/sessions/{id}', scope: id}]
+  config:     [{route: /api/catalog, scope: all}, {route: /api/main-repo, scope: all}, {route: /api/projects, scope: all}, {route: /api/shortcuts, scope: all}, {route: /api/docs, scope: all}, {route: /api/cfg/harness-bindings, scope: all}, {route: /api/cfg/resource-capacity, scope: all}, {route: /api/cfg/plugin-envelopes, scope: all}]
+  ui:         [{route: /api/ui/plugins, scope: all}, {route: /api/ui/shell, scope: all}]
+  desk_state: [{route: '/api/state/{namespace}', scope: namespace}, {route: '/api/state/{namespace}/{object}/{key}', scope: id}]
+  goals:      [{route: /api/goals, scope: all}]
+  goal:       [{route: '/api/goals/{id}', scope: id}]
+  workflow:   [{route: '/api/workflows/{id}', scope: id}]
+  events:     [{route: /api/events, scope: all}]
+  reports:    [{route: /api/reports, scope: all}, {route: '/api/reports/{id}', scope: all}]
+  jobs:       [{route: /api/jobs, scope: all}, {route: '/api/jobs/{id}', scope: all}, {route: '/api/jobs/{id}/log', scope: all}]
+  terminals:  [{route: /api/terminals, scope: all}]
+  switches:   [{route: '/api/clients/{name}/switches', scope: id}]
+  journal:    [{route: /api/journal, scope: all}]
+reconnect: '推送查询在第一条 hello 到达之后才发（不留「先取后订」的空窗），第一条 hello 不失效；之后每一条 hello（重连）失效上表出现过的全部路由的全部查询'
+batching: 'changed 先换成上表的查询并入待失效集合（按查询去重）；集合从空变非空时开一个 50 ms 的窗口（从第一条算起，后来的不顺延），到点一次性失效，窗口前已在途的请求作废重发（cancelRefetch）；重连的 hello 取消窗口、清空集合、立即全量失效'
+cases:
+  - id: goal-only-that-goal
+    cached: ['/api/goals', '/api/goals/g1', '/api/goals/g2', '/api/workflows/w1']
+    changed: {kind: goal, id: g1}
+    invalidated: ['/api/goals/g1']
+  - id: clients-list-and-that-clients-switches
+    cached: ['/api/clients', '/api/clients/c1/switches', '/api/clients/c2/switches']
+    changed: {kind: clients, id: c1}
+    invalidated: ['/api/clients', '/api/clients/c1/switches']
+  - id: desk-state-namespace-and-key
+    cached: ['/api/state/shell?objects=global', '/api/state/shell/global/language', '/api/state/shell/board/archived_goals', '/api/state/plugin-x?objects=a']
+    changed: {kind: desk_state, id: shell/global/language}
+    invalidated: ['/api/state/shell?objects=global', '/api/state/shell/global/language']
+  - id: jobs-all-filters
+    cached: ['/api/jobs?active=true', '/api/jobs?session_id=s1', '/api/jobs/j1', '/api/jobs/j1/log?offset=0', '/api/sessions']
+    changed: {kind: jobs, id: s1}
+    invalidated: ['/api/jobs?active=true', '/api/jobs?session_id=s1', '/api/jobs/j1', '/api/jobs/j1/log?offset=0']
+  - id: telemetry-never-pushed
+    cached: ['/api/telemetry/panel', '/api/goals/g1']
+    changed: {kind: goal, id: g1}
+    invalidated: ['/api/goals/g1']
+  - id: reconnect-hello
+    cached: ['/api/goals', '/api/sessions/s1', '/api/telemetry/panel']
+    hello_count: 2
+    invalidated: ['/api/goals', '/api/sessions/s1']
+  - id: first-hello-nothing
+    cached: ['/api/goals']
+    hello_count: 1
+    invalidated: []
+  - id: burst-once-per-query
+    cached: ['/api/goals', '/api/goals/g1', '/api/workflows/w1', '/api/workflows/w2']
+    changed_at_ms: [[0, {kind: goal, id: g1}], [2, {kind: workflow, id: w1}], [3, {kind: goals, id: null}], [5, {kind: goal, id: g1}], [8, {kind: workflow, id: w2}], [9, {kind: workflow, id: w1}]]
+    expect: {invalidated_at_ms: 50, fetches: {'/api/goals': 1, '/api/goals/g1': 1, '/api/workflows/w1': 1, '/api/workflows/w2': 1}}
+  - id: window-not-extended
+    cached: ['/api/goals']
+    changed_at_ms: [[0, {kind: goals, id: null}], [40, {kind: goals, id: null}], [80, {kind: goals, id: null}]]
+    expect: {invalidated_at_ms: [50, 130], fetches: {'/api/goals': 2}}
+  - id: inflight-refetched-not-lost
+    cached: ['/api/goals/g1']
+    in_flight: ['/api/goals/g1']
+    changed_at_ms: [[0, {kind: goal, id: g1}]]
+    expect: {aborted: ['/api/goals/g1'], fetches_after_window: {'/api/goals/g1': 1}}
+  - id: reconnect-hello-flushes-now
+    cached: ['/api/goals', '/api/sessions/s1']
+    changed_at_ms: [[0, {kind: goals, id: null}]]
+    hello_at_ms: [[10, {nth: 2}]]
+    expect: {invalidated_at_ms: 10, invalidated: ['/api/goals', '/api/sessions/s1'], flush_at_50: false}

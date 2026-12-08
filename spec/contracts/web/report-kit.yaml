@@ -1,0 +1,65 @@
+# 报告组件 v1（/plugins/shell/static/sdk.js 与 kit/{review,present}.js；源码 web/report-kit/；frontend.md 第 10 节；上游 E09）。
+# 用例以 contract_web_report_kit_ 开头（web/ 的 Vitest：happy-dom 里按 URL 载入组件，替身记录全部请求与本地存储访问）。
+# requests 是这条用例里组件发出的全部请求（方法与路径，顺序不计）；storage 是本地存储的全部读写。
+version: 1
+url_cases:
+  - {id: control-page, url: '/api/reports/r_1/versions/2/files/index.html', expect: {reportId: r_1, version: 2, shared: false}}
+  - {id: nested-file,  url: '/api/reports/r_1/versions/2/files/sub/page.html', expect: {reportId: r_1, version: 2, shared: false}}
+  - {id: share-page,   url: '/s/abcdefghijklmnopqrstuv/index.html', expect: {reportId: null, version: null, shared: true}}
+  - {id: other-path,   url: '/previews/x/index.html', expect: {throws: 'aiL SDK: page is not served as a Desk report or shared report'}}
+  - {id: version-zero, url: '/api/reports/r_1/versions/0/files/index.html', expect: {throws: true}}
+ready_cases:
+  - id: share-zero-requests
+    url: '/s/abcdefghijklmnopqrstuv/index.html'
+    expect: {context: {mode: share, readonly: true, shared: true, kind: null}, requests: []}
+  - id: control-two-parallel-requests
+    url: '/api/reports/r_1/versions/2/files/index.html'
+    responses: {capabilities: {access_mode: control}, report: {kind: review, versions: [{version: 2, state: waiting}]}}
+    expect: {context: {mode: control, readonly: false, kind: review, state: waiting}, requests: ['GET /api/reports/r_1?after_seq=1&limit=1', 'GET /api/capabilities']}
+  - id: readonly-mode
+    url: '/api/reports/r_1/versions/1/files/index.html'
+    responses: {capabilities: {access_mode: readonly}, report: {kind: presentation, versions: [{version: 1, state: null}]}}
+    expect: {context: {mode: readonly, readonly: true, kind: presentation, state: null}}
+  - id: version-missing-rejects
+    url: '/api/reports/r_1/versions/3/files/index.html'
+    responses: {capabilities: {access_mode: control}, report: {kind: review, versions: []}}
+    expect: {ready_rejects: true, page_alert: true}
+  - id: bad-access-mode-rejects
+    url: '/api/reports/r_1/versions/1/files/index.html'
+    responses: {capabilities: {access_mode: admin}, report: {kind: review, versions: [{version: 1, state: waiting}]}}
+    expect: {ready_rejects: true, page_alert: true}
+  - id: presentation-with-state-rejects
+    url: '/api/reports/r_1/versions/1/files/index.html'
+    responses: {capabilities: {access_mode: control}, report: {kind: presentation, versions: [{version: 1, state: waiting}]}}
+    expect: {ready_rejects: true}
+write_cases:
+  - {id: answer,                 context: {mode: control, kind: review, state: waiting}, call: {answer: '  ok  '}, expect: {request: {method: POST, path: /api/reports/r_1/answer, body: {version: 2, answer: '  ok  '}}}}
+  - {id: answer-empty,           context: {mode: control, kind: review, state: waiting}, call: {answer: '   '}, expect: {rejects: true, requests: []}}
+  - {id: skip-no-reason,         context: {mode: control, kind: review, state: waiting}, call: {skip: null}, expect: {request: {method: POST, path: /api/reports/r_1/skip, body: {version: 2, reason: null}}}}
+  - {id: skip-with-reason,       context: {mode: control, kind: review, state: waiting}, call: {skip: ' later '}, expect: {request: {body: {version: 2, reason: later}}}}
+  - {id: feedback,               context: {mode: control, kind: presentation, state: null}, call: {feedback: nice}, expect: {request: {method: POST, path: /api/reports/r_1/feedback, body: {version: 2, text: nice}}}}
+  - {id: answer-on-presentation, context: {mode: control, kind: presentation, state: null}, call: {answer: ok}, expect: {rejects: true, requests: []}}
+  - {id: feedback-on-review,     context: {mode: control, kind: review, state: waiting}, call: {feedback: ok}, expect: {rejects: true, requests: []}}
+  - {id: answer-on-readonly,     context: {mode: readonly, kind: review, state: waiting}, call: {answer: ok}, expect: {rejects: true, requests: []}}
+  - {id: answer-on-share,        context: {mode: share}, call: {answer: ok}, expect: {rejects: true, requests: []}}
+  - {id: error-body,             context: {mode: control, kind: review, state: waiting}, call: {answer: ok}, response: {status: 409, body: {code: REPORT_NOT_WAITING, message: already answered}}, expect: {rejects_with: 'REPORT_NOT_WAITING: already answered'}}
+  - {id: non-json-error,         context: {mode: control, kind: review, state: waiting}, call: {answer: ok}, response: {status: 502, text: 'Bad Gateway'}, expect: {rejects_with_contains: '502'}}
+kit_cases:
+  - {id: review-waiting-composer,   page: review, context: {mode: control, kind: review, state: waiting}, expect: {composer: true, frozen: false}}
+  - {id: review-answered-frozen,    page: review, context: {mode: control, kind: review, state: answered}, expect: {composer: false, frozen: true, banner_state: answered}}
+  - {id: review-withdrawn-frozen,   page: review, context: {mode: control, kind: review, state: withdrawn}, expect: {composer: false, frozen: true, banner_state: withdrawn}}
+  - {id: review-readonly,           page: review, context: {mode: readonly, kind: review, state: waiting}, expect: {composer: false, storage: []}}
+  - {id: review-share,              page: review, context: {mode: share}, expect: {composer: false, storage: [], requests: []}}
+  - {id: review-draft-control,      page: review, context: {mode: control, kind: review, state: waiting}, action: {type_answer: draft}, expect: {storage_keys: ['ail.review.draft.v1:r_1:2']}}
+  - {id: review-draft-cleared,      page: review, context: {mode: control, kind: review, state: waiting}, action: {type_answer: draft, submit: true}, expect: {storage_key_removed: 'ail.review.draft.v1:r_1:2'}}
+  - {id: present-feedback-control,  page: present, markup: {data_feedback: true}, context: {mode: control, kind: presentation}, expect: {feedback_box: true}}
+  - {id: present-feedback-readonly, page: present, markup: {data_feedback: true}, context: {mode: readonly, kind: presentation}, expect: {feedback_box: false, storage: []}}
+  - {id: present-share,             page: present, markup: {data_feedback: true}, context: {mode: share}, expect: {feedback_box: false, storage: [], requests: []}}
+  - {id: present-draft-key,         page: present, markup: {data_feedback: true}, context: {mode: control, kind: presentation}, action: {type_feedback: draft}, expect: {storage_keys: ['ail.feedback.draft.v1:r_1:2']}}
+style_cases:
+  - {id: lang-en,               query: '?lang=en', expect: {lang: en}}
+  - {id: style-build-css,       query: '?style=/plugins/amber/0123456789ab/theme.css', expect: {stylesheet: '/plugins/amber/0123456789ab/theme.css'}}
+  - {id: style-static-rejected, query: '?style=/plugins/amber/static/theme.css', expect: {stylesheet: null, page_warning: true}}
+  - {id: style-external-rejected, query: '?style=https://example.com/x.css', expect: {stylesheet: null, page_warning: true}}
+  - {id: style-not-css-rejected, query: '?style=/plugins/amber/0123456789ab/x.js', expect: {stylesheet: null, page_warning: true}}
+  - {id: style-ignored-on-share, url: '/s/abcdefghijklmnopqrstuv/index.html', query: '?style=/plugins/amber/0123456789ab/theme.css', expect: {stylesheet: null, page_warning: false}}

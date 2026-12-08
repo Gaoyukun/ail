@@ -1,0 +1,18 @@
+[package]
+name = "ail-telemetry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ail-store.workspace = true
+futures-util.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+ail-engine.workspace = true
+ail-testkit.workspace = true

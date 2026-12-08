@@ -1,0 +1,36 @@
+import { defineWords } from "../../i18n/index.ts";
+
+export const SHORTCUT_WORDS = defineWords(
+  {
+    "shortcuts.tab": "Script",
+    "shortcuts.about": "一键运行主仓登记的命令",
+    "shortcuts.reading": "读取中…",
+    "shortcuts.none": "主仓 .ail/main.yaml 的 shortcuts 里没有命令。",
+    "shortcuts.host_commands": "{name} 的命令",
+    "shortcuts.offline": "不可用：没有连着 Desk",
+    "shortcuts.run_tip": "在 {name} 上运行：",
+    "shortcuts.never": "还没运行过",
+    "shortcuts.running": "运行中，{at} 开始",
+    "shortcuts.done": "完成，{at}",
+    "shortcuts.exit": "失败，退出码 {code}，{at}",
+    "shortcuts.failed": "失败：{error}，{at}",
+    "shortcuts.run_failed": "没能运行",
+    "shortcuts.expand": "展开输出",
+  },
+  {
+    "shortcuts.tab": "Script",
+    "shortcuts.about": "Run the commands the main repository lists",
+    "shortcuts.reading": "Reading…",
+    "shortcuts.none": "The main repository's .ail/main.yaml lists no shortcuts.",
+    "shortcuts.host_commands": "Commands on {name}",
+    "shortcuts.offline": "Unavailable: not connected to Desk",
+    "shortcuts.run_tip": "Run on {name}:",
+    "shortcuts.never": "Not run yet",
+    "shortcuts.running": "Running since {at}",
+    "shortcuts.done": "Done at {at}",
+    "shortcuts.exit": "Failed with exit code {code} at {at}",
+    "shortcuts.failed": "Failed: {error}, at {at}",
+    "shortcuts.run_failed": "Could not run",
+    "shortcuts.expand": "Show the output",
+  },
+);

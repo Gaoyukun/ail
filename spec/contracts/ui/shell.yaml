@@ -1,0 +1,18 @@
+# 官方外壳的运行期上传与切换（architecture.md 3.11「外壳热更」；frontend.md 第 1 节 shell.json）。
+# 用例以 contract_ui_shell_ 开头（Rust，ail-desk 的测试 contract_ui_shell.rs：真实 Desk、真实 control 面路由与 /api/live），测试逐条读入本表、一条不落。
+# 包：web/dist 原样打成 tar.gz；必须有 shell.json {schemaVersion: 1, hostApiVersion, apiContract, commit}，且通过内嵌外壳同一份 index.html 校验（import map 等）。
+# apiContract：对 spec/contracts/api/routes.yaml 与 live.yaml 去掉 CRLF 的 CR 后，逐文件写 8 字节大端长度加内容，算 SHA-256 取前 12 位十六进制；Desk 编译时算一份，必须相等。
+# 限额：tar.gz ≤ 64 MiB，≤ 2048 个文件，解包合计 ≤ 64 MiB，单文件 ≤ 16 MiB；保留最近 5 个上传构建（ui-bundles/shell/<构建号>/，desk.db shell_builds）。
+# 生效：上传即生效；启动时生效行的 binary 不等于当前 ail version 即撤下、回到内嵌外壳（ui.shell_reset）；文件读不出或不合当前契约记 ui.shell_rejected、用内嵌外壳照常启动。
+version: 1
+cases:
+  - {id: upload-activates, action: 'PUT /api/ui/shell 一个合法包', expect: '200 {build, commit, source: uploaded}；GET / 的 ail-shell-build、/api/ui/plugins 的 shell_build、/api/live 新连接的 hello.shell_build 都是新构建；/plugins/shell/static/sdk.js 是新内容；推 changed{ui}；记 ui.shell_accepted'}
+  - {id: old-assets-kept, action: '先后上传两个 assets/ 文件名不同的包', expect: '旧包的 /assets/<文件> 仍 200（已打开的旧页面懒加载不 404）'}
+  - {id: api-contract-mismatch, action: 'PUT 一个 shell.json 的 apiContract 不等于本 Desk 的包', expect: '400 SHELL_API_INCOMPATIBLE；生效外壳不变；记 ui.shell_refused'}
+  - {id: invalid-bundle, action: 'PUT 缺 shell.json 的包，或 ?sha256= 不符', expect: '400 INVALID_BUNDLE；生效外壳不变'}
+  - {id: activate, action: 'POST /api/ui/shell/activate {build: embedded}，再切回上传的构建，再切一个没保留的构建', expect: '前两次 200 并各推 changed{ui}、GET / 随之换构建、记 ui.shell_activated；第三次 404 NOT_FOUND'}
+  - {id: planes, action: 'readonly 面 GET 与 PUT /api/ui/shell', expect: 'GET 200（与 control 同形），PUT 404 或 405'}
+  - {id: keeps-five, action: '上传 6 个不同的包', expect: 'GET /api/ui/shell 的 uploaded 只剩最新 5 个，最早那个的目录被删；最早两个共有、后四个没有的 /assets/<文件> 仍 200（索引指向保留的构建里最新的那个）'}
+  - {id: binary-change-resets, action: '上传后以同一数据目录、另一个 binary 重启', expect: '生效的是内嵌外壳，记 ui.shell_reset；再以同一 binary 重启也不会自己切回'}
+  - {id: same-binary-keeps, action: '上传后以同一数据目录、同一 binary 重启', expect: '生效的仍是上传的构建，ui.shell_loaded 的 source = uploaded'}
+  - {id: rejected-at-start, action: '生效构建目录里的 shell.json 被改坏后以同一 binary 重启', expect: 'Desk 照常启动、生效的是内嵌外壳；GET /api/ui/shell 的 rejected = {build, reason}；记 ui.shell_rejected'}

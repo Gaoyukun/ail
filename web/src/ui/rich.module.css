@@ -1,0 +1,78 @@
+.pending {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pendingCode,
+.pre,
+.code,
+.diff {
+  margin: 0.5rem 0;
+  padding: 0.5rem 0.75rem;
+  overflow-x: auto;
+  border-radius: var(--desk-radius-sm);
+  background: var(--desk-code-bg);
+  color: var(--desk-code-ink);
+  font-family: var(--desk-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.markdown > :first-child {
+  margin-top: 0;
+}
+
+.markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.markdown table {
+  border-collapse: collapse;
+}
+
+.markdown th,
+.markdown td {
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--desk-line);
+}
+
+.markdown :not(pre) > code {
+  padding: 0 0.25rem;
+  border-radius: var(--desk-radius-2xs);
+  background: var(--desk-sunken);
+  font-family: var(--desk-font-mono);
+  font-size: 0.875em;
+}
+
+.image {
+  color: var(--desk-blue-ink);
+}
+
+.lineNumber {
+  display: inline-block;
+  min-width: 2.5rem;
+  padding-right: 0.75rem;
+  color: var(--desk-faint);
+  text-align: right;
+  user-select: none;
+}
+
+.diffLine[data-kind="added"] {
+  background: var(--desk-green-soft);
+}
+
+.diffLine[data-kind="removed"] {
+  background: var(--desk-red-soft);
+}
+
+.mark {
+  display: inline-block;
+  width: 1.25rem;
+  color: var(--desk-muted);
+  user-select: none;
+}

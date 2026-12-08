@@ -1,0 +1,161 @@
+# 作业收尾的用例：shell 退出之后怎样收尾、什么时候算结束、结束时结果里写什么。测试是 crates/ail-tools/tests/e08_7_jobs/ending.rs。
+#
+# 常数：shell 退出之后接着读输出最多 5 秒；结束进程树之后，确认树空和输出关上共用一个截止点：shell 退出后第 10 秒。
+# cleanup 一行的段，照先后：结束了树、确认空了写 "ended <N> process(es) left in the job"（N 可以是 0），N 不是 0 时
+# 后面接 ": pid <进程号>, <进程号>…"（最多列 10 个）；结束之前取名单出错、结束和确认照样成了的，这一段写成
+# "ended the processes left in the job, could not list them: <原因>"，不写个数、不列进程；发起结束或确认出错、到截止点还没
+# 确认空写 "failed to end the processes left in the job: <原因>"；不再读输出写 "stopped reading output still open"。
+# 清理出错不改状态、退出码和报给 Desk 的结束，job 也不报错。
+#
+# 测试怎样跑一条：在一份新的 JobHost 上经 ToolHost 调 run（wait_s 照 input.wait_s），JobHost 先经 attach 接上一条内存里的
+# Link，对端当作 Desk 收报告。命令先起 input.left 里的每个进程、把它们和 shell 自己的进程号写进文件，再往输出写 input.says
+# （可省，是不写），然后以 input.exit 退出。测试从看到 shell 不在了的那一刻计时，读 run 的返回；返回 running 的，用 job 带
+# wait_s 等到它结束。结束之后读结果和任务的 meta.json，做完 input 里剩下的动作，再等 3 秒数 Desk 收到的 job_ended，最后按
+# 记下的进程号查留下的进程；测完把还活着的结束掉。Windows 上和 Linux 上照同一份用例各跑一遍。
+#
+# input.left：命令留下的进程，照先后，每项：
+#   holds：它和任务的输出是什么关系。
+#     inherited：继承了任务的输出，在任务的进程树里（Windows 上 Start-Process -NoNewWindow 起的，Linux 上 … & 起的）。
+#     inherited_handle：只在 Windows 上和 inherited 不同：shell 起本测试程序当小程序，它用 std::process::Command 起孙进程，
+#       孙进程的三个标准句柄都是 Stdio::null，却照样继承了任务输出的句柄；小程序随即退出，留下的是孙进程。Linux 上照
+#       inherited 跑。
+#     outside：拿着任务的输出，却不在任务的进程树里。Linux 上用 setsid 起；Windows 上由测试的 ProcessTree 在起 shell 时把
+#       输出转接一道、自己留一份转接管道的写端，它就是这一项：writes 由测试来写，lives_s 到了测试关掉它，alive 看的是这一份
+#       还开着没有。
+#     redirected：输出接到了文件，不拿着任务的输出（Windows 上 Start-Process 带 *> 文件，Linux 上 > 文件 2>&1 &）。
+#   writes：shell 退出后第 at_s 秒往任务的输出写 text（可省，不写）。
+#   lives_s：shell 退出后第几秒它自己退出。
+# input.exit：shell 的退出码。input.wait_s：run 的 wait_s。
+# input.kill_at_s：shell 退出后第几秒对这个任务 job 带 kill（可省，不 kill）。
+# input.shutdown_at_s：shell 退出后第几秒让 Daemon 停下（JobHost::shutdown；可省，不停）。
+# input.restart：结束之后重开一份 JobHost（和 Daemon 重启一样），再用 job 取一次结果，expect 比的是这一次的（可省，是 false）。
+# input.fail_end：true 时测试的 ProcessTree 让结束进程树的每一次都报错（可省，是 false）。
+# input.fail_list：true 时测试的 ProcessTree 让第一次取名单报错，结束和确认照常（可省，是 false）。
+#
+# expect（只比写了的项）：
+#   background：run 返回的是不是 running。
+#   status、exit_code：结束时的状态和退出码；exit_code: null 是结果里没有这一行。
+#   after_s、within_s：从 shell 退出到任务结束，至少、至多几秒。
+#   cleanup：null 是结果里没有 cleanup 一行；否则是这一行里有的段：ended（并且每个 holds 不是 outside、活过 5 秒的留下的
+#     进程，它的进程号都列在这一段里）、ended_unlisted（不写个数、写明取名单出错的那种写法，这时不列进程号）、failed、
+#     stopped。列表里没写的那一段不能出现。
+#   late_write_fails：true 是任务结束之后的那一次 writes 写失败了（Linux 上写的进程被 SIGPIPE 结束或得到 EPIPE，
+#     Windows 上测试那一份写端的写报错）：读端确实关了。
+#   alive：做完全部动作之后，input.left 里各项还活着吗，照先后。
+#   output：做完全部动作之后（writes 都写过了）日志的全文。
+#   reports：Desk 收到的这个任务的 job_ended 有几条。转成后台的才报，在 wait_s 里结束的是 0。
+#   meta_cleanup：meta.json 里记着 cleanup（true）还是没有（false）。
+#   reader_released：true 是结束之后不再有读这个输出的线程：随后 JobHost::shutdown、关掉这份 JobHost 所在的运行时都在
+#     5 秒内做完。
+
+cases:
+- name: ① 没留下进程：shell 一退出就结束，退出码是 shell 的
+  input: {left: [], says: early, exit: 3, wait_s: 30}
+  expect: {background: false, status: exited, exit_code: 3, within_s: 3, cleanup: null, output: early, reports: 0, meta_cleanup: false}
+
+- name: ① 留下的进程把输出接到了文件：随 shell 退出结束，不清理它
+  input:
+    left: [{holds: redirected, lives_s: 600}]
+    exit: 0
+    wait_s: 30
+  expect: {background: false, status: exited, exit_code: 0, within_s: 3, cleanup: null, alive: [true]}
+
+- name: ① 留下的进程接着输出、3 秒后写一段再退出：等它写完照常结束，不清理
+  input:
+    left: [{holds: inherited, writes: {at_s: 3, text: later}, lives_s: 4}]
+    says: early
+    exit: 0
+    wait_s: 30
+  expect: {background: false, status: exited, exit_code: 0, after_s: 3, within_s: 6, cleanup: null, output: earlylater, alive: [false]}
+
+- name: ① 留下的进程接着输出、一直不退：5 秒后结束整棵树，状态 exited、退出码仍是 shell 的，终态只报一次
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    says: early
+    exit: 7
+    wait_s: 0
+  expect: {background: true, status: exited, exit_code: 7, after_s: 4, within_s: 12, cleanup: [ended], output: early, alive: [false], reports: 1, meta_cleanup: true}
+
+- name: ① 经 Rust 标准库起的孙进程只继承了输出的句柄：同上一条
+  input:
+    left: [{holds: inherited_handle, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+  expect: {background: true, status: exited, exit_code: 0, after_s: 4, within_s: 12, cleanup: [ended], alive: [false], reports: 1}
+
+- name: ① 接着输出的和接到文件的都留着：整棵树一起结束，接到文件的也在内（使用限制）；输出可能先于确认树空关上，照样等到确认才结束、只写 ended
+  input:
+    left: [{holds: inherited, lives_s: 600}, {holds: redirected, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+  expect: {background: true, status: exited, exit_code: 0, after_s: 4, within_s: 12, cleanup: [ended], alive: [false, false], reports: 1}
+
+- name: ① 接着输出的在树外：不再读这个输出，照样结束，不清理它
+  input:
+    left: [{holds: outside, lives_s: 600}]
+    says: early
+    exit: 0
+    wait_s: 0
+  expect: {background: true, status: exited, exit_code: 0, after_s: 9, within_s: 14, cleanup: [ended, stopped], output: early, alive: [true], reports: 1, reader_released: true}
+
+- name: ① 树里树外都有接着输出的：两段都写，树里的结束，树外的留着
+  input:
+    left: [{holds: inherited, lives_s: 600}, {holds: outside, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+  expect: {background: true, status: exited, exit_code: 0, after_s: 9, within_s: 14, cleanup: [ended, stopped], alive: [false, true], reports: 1, reader_released: true}
+
+- name: ① 树外的那个在任务结束之后再写：日志不再增长
+  input:
+    left: [{holds: outside, writes: {at_s: 20, text: late}, lives_s: 600}]
+    says: early
+    exit: 0
+    wait_s: 0
+  expect: {status: exited, within_s: 14, cleanup: [ended, stopped], output: early, late_write_fails: true}
+
+- name: ① 在 wait_s 里收尾完：run 直接返回带 cleanup 的结果，不转后台，不报
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 0
+    wait_s: 30
+  expect: {background: false, status: exited, exit_code: 0, after_s: 4, within_s: 12, cleanup: [ended], alive: [false], reports: 0}
+
+- name: ① 收尾时 kill：照常记成 killed，没有退出码，也没有 cleanup
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+    kill_at_s: 1
+  expect: {background: true, status: killed, exit_code: null, within_s: 4, cleanup: null, alive: [false], reports: 1}
+
+- name: ① 收尾时 Daemon 停下：记成 lost
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+    shutdown_at_s: 1
+  expect: {background: true, status: lost, within_s: 7, cleanup: null, alive: [false]}
+
+- name: ① 结束之后 Daemon 重启：job 取到的结果仍有 cleanup 一行
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 0
+    wait_s: 0
+    restart: true
+  expect: {status: exited, exit_code: 0, cleanup: [ended], meta_cleanup: true}
+
+- name: ① 收尾时结束进程树出错：照样结束，退出码仍是 shell 的、终态只报一次，cleanup 写明出错
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 5
+    wait_s: 0
+    fail_end: true
+  expect: {background: true, status: exited, exit_code: 5, after_s: 9, within_s: 14, cleanup: [failed, stopped], alive: [true], reports: 1, reader_released: true}
+
+- name: ① 结束之前取名单出错：照样结束整棵树、确认空了，ended 那一段不写个数、写明取名单出错
+  input:
+    left: [{holds: inherited, lives_s: 600}]
+    exit: 6
+    wait_s: 0
+    fail_list: true
+  expect: {background: true, status: exited, exit_code: 6, after_s: 4, within_s: 12, cleanup: [ended_unlisted], alive: [false], reports: 1, meta_cleanup: true}

@@ -1,0 +1,66 @@
+# 内嵌 official 的 Harness 定义（ail-config 解析，ail-harness 使用；architecture.md 3.6 与第 7 节）。
+# 测试以 contract_harness_defs_ 开头：逐家读内嵌 official 的定义比对。比法：args_contains 是子集；session_new_meta、env、env_json 是 JSON 包含；
+# *_absent 列出不许出现的点分路径；prep_steps 按 note 逐项相等；session_files 比路径并要求内容含 contains 里的每个片段；其余键值相等。
+# 来源：现役 official 的 harnesses.yaml，按新格式改写；pi 不在 rc。
+# 五家统一在会话级源头屏蔽用户自装全局 MCP 并叠加白名单钩子/守卫，同时保留各家自带联网搜索与用户全局规则（architecture.md 第 7 节）。
+version: 1
+globals:
+  idle_close_minutes: 30
+  quota_rules: ["You['’]ve (hit|reached) your [^\\n]*limit"]
+harnesses:
+  claude:
+    program: npx
+    args_contains: ['--package=@agentclientprotocol/claude-agent-acp@0.114.0']
+    default_mode: bypassPermissions
+    session_new_meta: {claudeCode: {options: {tools: [WebSearch, WebFetch], allowedTools: ['mcp__ail__*', WebSearch, WebFetch], strictMcpConfig: true}}}
+    session_new_meta_absent: [claudeCode.options.disallowedTools]
+    reject_option_id_preference: [reject_once, reject]
+    reject_permission_may_cancel_turn: false
+    resume_method: resume_session
+    usage_cost_mode: cumulative_session_usd
+    reasoning_tokens_exposed: false
+  codex:
+    program: npx
+    args_contains: ['--package=@agentclientprotocol/codex-acp@2.13.0']
+    env: {INITIAL_AGENT_MODE: agent-full-access}
+    env_json: {CODEX_CONFIG: {web_search: live, approval_policy: never, features: {shell_tool: false, unified_exec: false, multi_agent: false, guardian_approval: false}}}
+    env_json_absent: [CODEX_CONFIG.hooks]
+    prep_steps:
+      - '生成补丁模型目录（codex debug models 现取，补丁字段缺失即 harness.prep_failed）'
+      - '只读取 Codex config.toml（优先 CODEX_HOME，缺省 ~/.codex）的 [mcp_servers.*] 表名并逐个 enabled = false'
+    reject_permission_may_cancel_turn: true
+    resume_method: resume_session
+    usage_cost_mode: none
+    reasoning_tokens_exposed: true
+  antigravity:
+    program: agy
+    args: [acp, --stdio, --dangerously-skip-permissions]
+    env: {AIL_ALLOW_MCP_SERVER: ail, AIL_ALLOW_TOOLS: 'search_web,read_url_content'}
+    git_init_cwd: true
+    media_read_tool: read_file
+    prep_steps: ['只读检查用户全局 Antigravity MCP 配置不含同名 ail server，防止与 ACP 注入冲突']
+    session_files:
+      - {path: .agents/hooks.json, contains: ['"PreToolUse"', '"matcher": ".*"', 'ail hook-deny']}
+  devin:
+    program: devin
+    args: [acp, --process-model, in-process]
+    env: {DEVIN_PLUGIN_DISCOVERY: 'off', AIL_ALLOW_MCP_SERVER: ail, AIL_ALLOW_TOOLS: 'web_search,webfetch'}
+    default_mode: bypass
+    prep_steps: ['只读列出用户已配置 MCP 并写入会话 .devin/mcp_config.json 逐个禁用（同名 ail 冲突即拒建）']
+    session_files:
+      - {path: .devin/hooks.v1.json, contains: ['"PreToolUse"', '"matcher": ".*"', 'ail hook-deny', '"fail_closed": true']}
+  dsh:
+    program: dsh
+    args: [--profile, acp, --patch, '{{SESSION_CWD}}/dsh-patch.yml']
+    prep_steps: ['只读导出 dsh acp 配置并禁用全部全局 dsh-mcp-client 条目']
+    session_files:
+      - {path: ail-mcp-guard.mjs, contains: ['restrict', 'web_search', 'web_fetch', 'mcp__ail__']}
+      - {path: dsh-patch.yml, contains: ['id: tool-bash', 'id: tool-pwsh', 'id: tool-fs', 'id: tool-subagent', 'id: tool-workflow', 'id: mcp-resources', 'ail-mcp-guard.mjs']}
+
+# 加载期校验：official 或测试给的定义不合下列规则即 CONFIG_SCHEMA（带文件与键路径），整份拒收。
+invalid_cases:
+  - {id: session-file-escapes, def: {session_files: [{path: ../x, content: a}]}, expect: {code: CONFIG_SCHEMA, key: 'session_files[0].path'}}
+  - {id: session-file-absolute, def: {session_files: [{path: /etc/x, content: a}]}, expect: {code: CONFIG_SCHEMA, key: 'session_files[0].path'}}
+  - {id: unknown-placeholder, def: {args: ['{{HOME}}/x']}, expect: {code: CONFIG_SCHEMA, key: 'args[0]'}}
+  - {id: resume-needs-error-data, def: {prompt_error_resume: {code: -32021, error_data: {}, message: 继续}}, expect: {code: CONFIG_SCHEMA, key: prompt_error_resume.error_data}}
+  - {id: pi-host-files-not-supported, def: {host_files: [{path: .pi/x.js, content: a}]}, expect: {code: CONFIG_SCHEMA, key: host_files}}

@@ -1,0 +1,108 @@
+# Desk 与 Daemon 之间的跨机协议（ail-proto）：族、类型、方向与请求/响应配对。
+# 门禁 1：实现里登记的 (fam, t) 集合 == 本文件全部条目减去门禁 1 测试旁的未实现清单（见 architecture.md 第 9 节）。
+# 门禁 5：顶层族恰为下面 6 个。新子能力只扩展已有族的类型与载荷，不加族。
+# 名字、方向、请求/响应配对、effect、long、cap 已定；载荷字段由实现定义（body 列只说明要带什么），并配 codec 用例。
+#
+# dir：daemon->desk | desk->daemon | both。
+# kind：request（带 id，等对方以 re 指向它的响应）| response | oneway。
+# reply：request 的成功响应类型；任何 request 都可能收到 err。
+# effect：true 表示 Desk 发出的这条请求带 effect_id；断线重连后 Desk 重发未完成的请求，Daemon 按 effect_id 去重，
+#         已完成的直接回放原结果，执行中的等它完成再回，重复执行无副作用。
+# cap：需要握手时协商成功的能力位；未协商即 CAPABILITY_NOT_NEGOTIATED。
+# long：响应可能在很久之后才到（轮次、资源排队），请求方不设超时，靠断线与取消收尾；其余请求默认 60 秒超时报 LINK_TIMEOUT。
+version: 1
+envelope:
+  format: '{"v":1,"id":<u64>,"re":<u64|null>,"fam":"<族>","t":"<类型>","b":{...}}'
+  frame_max_bytes: 16777216
+  heartbeat: {interval_s: 15, misses_before_timeout: 3}
+  generic_types:
+    - {t: ok, kind: response, body: '{} 或该请求约定的少量字段'}
+    - {t: err, kind: response, body: '{code, message, details?}'}
+capabilities:
+  - {name: git, meaning: '本机 git >= 2.40 可用，可承载项目检出与 Worktree'}
+  - {name: pty, meaning: '本机可开交互终端'}
+  - {name: node, meaning: '本机有 node 与 npm，可构建源码 UIPlugin（只对主仓 Client 有意义）'}
+  - {name: desktop, meaning: 'Daemon 运行在可访问交互桌面的用户会话里，是 computer-use 的前提（上游 E02 §2）。Daemon 启动时按 desktop_probe 判定一次并在 link.hello 上报，进程存活期间不变；只看会话类型，不看是否锁屏。没有要求它的消息类型：Desk 记入 clients.capabilities，经 GET /api/clients 给出'}
+# desktop 的判定真值表。Daemon 只向系统取三个值：os、本进程的会话号（Windows ProcessIdToSessionId）、本进程所在窗口站名；
+# 判定是这三个值的纯函数，测试（contract_proto_desktop_probe_）逐条喂入并断言。Windows 上会话号不为 0 且窗口站为 WinSta0 才为真；
+# Linux 恒为假：rc 不做 Linux 桌面交互，Linux Daemon 以无头的 systemd 用户单元运行。
+desktop_probe:
+  - {id: windows-interactive,    os: windows, session_id: 1, window_station: WinSta0,            desktop: true}
+  - {id: windows-session-0,      os: windows, session_id: 0, window_station: WinSta0,            desktop: false}
+  - {id: windows-noninteractive, os: windows, session_id: 2, window_station: 'Service-0x0-3e7$', desktop: false}
+  - {id: linux,                  os: linux,                                                      desktop: false}
+families:
+  link:
+    - {t: hello,   dir: daemon->desk, kind: request,  reply: welcome, stage: m1,
+       body: '协议版本区间、二进制版本、client_name、os、arch、能力位（capabilities 里本机具备的）、可用 Harness 及版本、进行中的版本切换 id；rc 加 home（Daemon 运行用户的主目录，绝对路径，必带）'}
+    - {t: welcome, dir: desk->daemon, kind: response, stage: m1,
+       body: '选定协议版本、接受的能力位、资源容量、该 Client 的配置'}
+    - {t: ping,    dir: daemon->desk, kind: request,  reply: pong, stage: m1}
+    - {t: pong,    dir: desk->daemon, kind: response, stage: m1}
+    - {t: bye,     dir: both,         kind: oneway,   stage: m1, body: '{reason}'}
+    - {t: leave,   dir: daemon->desk, kind: request,  reply: ok, stage: rc,
+       body: 'Desk 注销该 Client 并吊销其证书，之后该证书的连接一律拒绝'}
+  session:
+    - {t: open,      dir: desk->daemon, kind: request,  reply: opened, effect: true, stage: m1,
+       body: 'session_id、harness 定义、配置（mode/model/thinking）、工作目录、MCP 令牌、冷恢复用 external_session_id?；脚本角色另带 {plugin, snapshot, files}：该插件 .ail/ 的已提交原文，Daemon 在 <state-dir>/plugins/<plugin>/<snapshot>/ 不存在时物化为只读副本'}
+    - {t: opened,    dir: daemon->desk, kind: response, stage: m1,
+       body: 'external_session_id、capabilities、boot_duration_ms、读回的配置'}
+    - {t: turn,      dir: desk->daemon, kind: request,  reply: turn_end, effect: true, long: true, stage: m1,
+       body: 'session_id、turn_id、输入块'}
+    - {t: delta,     dir: daemon->desk, kind: oneway,   stage: m1,
+       body: '流式增量与 TurnEvent；只推 UI，不落库'}
+    - {t: turn_end,  dir: daemon->desk, kind: response, stage: m1,
+       body: '停止原因、ChatBlock、原文、规范化用量、Span、ail-report 块原文；超过帧上限即按 TURN_FAILED(output_too_large) 结算'}
+    - {t: cancel,    dir: desk->daemon, kind: request,  reply: ok, effect: true, stage: m1}
+    - {t: configure, dir: desk->daemon, kind: request,  reply: ok, effect: true, stage: rc,
+       body: '运行期改 mode/model/thinking，逐项读回确认'}
+    - {t: close,     dir: desk->daemon, kind: request,  reply: closed, effect: true, stage: m1}
+    - {t: closed,    dir: daemon->desk, kind: response, stage: m1,
+       body: '进程树核验已清空；残留则回 err CLOSE_FAILED { surviving_pids }'}
+    - {t: exited,    dir: daemon->desk, kind: oneway,   stage: m1,
+       body: '会话进程非预期退出：exit_code、signal、output_tail、残留进程'}
+  tool:
+    - {t: call,        dir: daemon->desk, kind: request,  reply: result, long: true, stage: m1,
+       body: 'session_id、工具名、参数；编排、协作、观察工具与跨机工作区工具；Desk 按会话冻结的权限与 MachineSet 复核'}
+    - {t: result,      dir: both,         kind: response, stage: m1,
+       body: 'MCP 工具结果（content 块、is_error），已按工具输出上限裁剪'}
+    - {t: exec,        dir: desk->daemon, kind: request,  reply: result, effect: true, stage: rc,
+       body: '替其他机器上的会话在本机执行工作区工具，带该机在会话机器集里的目录作相对路径的基准；也替控制面的人类执行 view（POST /api/tools/call），基准是本机主目录'}
+    - {t: acquire,     dir: daemon->desk, kind: request,  reply: grant, long: true, stage: rc,
+       body: 'session_id、命中的资源键、请求 id（重连后重发去重）'}
+    - {t: grant,       dir: desk->daemon, kind: response, stage: rc}
+    - {t: release,     dir: daemon->desk, kind: request,  reply: ok, stage: rc}
+    - {t: job_started, dir: daemon->desk, kind: oneway,   stage: rc}
+    - {t: job_output,  dir: daemon->desk, kind: oneway,   stage: rc, body: '作业日志增量，Desk 追加到 job-logs/'}
+    - {t: job_ended,   dir: daemon->desk, kind: oneway,   stage: rc}
+    - {t: job_kill,    dir: desk->daemon, kind: request,  reply: ok, effect: true, stage: rc}
+    - {t: copy_read,   dir: desk->daemon, kind: request,  reply: chunk, stage: rc,
+       body: 'transfer_id、路径、偏移；chunk 带 base64 数据、eof 与整文件 SHA-256（eof 时）'}
+    - {t: chunk,       dir: daemon->desk, kind: response, stage: rc}
+    - {t: copy_write,  dir: desk->daemon, kind: request,  reply: ok, stage: rc,
+       body: 'transfer_id、路径、偏移、base64 数据、eof 时的期望 SHA-256；不符即删临时文件报 COPY_HASH_MISMATCH'}
+  project:
+    - {t: checkout,     dir: desk->daemon, kind: request,  reply: ok,        effect: true, cap: git, stage: m1}
+    - {t: worktree_add, dir: desk->daemon, kind: request,  reply: worktree,  effect: true, cap: git, stage: m1}
+    - {t: worktree,     dir: daemon->desk, kind: response, stage: m1, body: '{path, branch, base}'}
+    - {t: inspect,      dir: desk->daemon, kind: request,  reply: inspected, effect: true, cap: git, stage: m1}
+    - {t: inspected,    dir: daemon->desk, kind: response, stage: m1, body: '{head, clean, changed_paths}'}
+    - {t: land,         dir: desk->daemon, kind: request,  reply: landed,    effect: true, cap: git, stage: m1,
+       body: 'Worktree、目标分支、expected_head、提交信息；成功后已删除 Worktree 目录与临时分支'}
+    - {t: landed,       dir: daemon->desk, kind: response, stage: m1, body: '{commit}'}
+    - {t: discard,      dir: desk->daemon, kind: request,  reply: ok,        effect: true, cap: git, stage: m1}
+    - {t: config_push,  dir: daemon->desk, kind: request,  reply: ok, stage: m1,
+       body: '主仓 Client 推送的 .ail/ 配置原文与对应提交；非法即 err CONFIG_INVALID，details 带逐条错误'}
+  term:
+    - {t: open,   dir: desk->daemon, kind: request, reply: ok, cap: pty, stage: rc, body: '满 16 个即 err PTY_CAPACITY'}
+    - {t: input,  dir: desk->daemon, kind: oneway, cap: pty, stage: rc}
+    - {t: resize, dir: desk->daemon, kind: oneway, cap: pty, stage: rc}
+    - {t: close,  dir: desk->daemon, kind: request, reply: ok, cap: pty, stage: rc}
+    - {t: output, dir: daemon->desk, kind: oneway, cap: pty, stage: rc}
+    - {t: exit,   dir: daemon->desk, kind: oneway, cap: pty, stage: rc}
+  version:
+    - {t: switch, dir: desk->daemon, kind: request, reply: ok, effect: true, stage: rc,
+       body: 'switch_id、目标版本、产物 SHA-256；Daemon 受理即回 ok，之后经 phase 与 result 汇报；不归拉起器守的 Daemon（含前台 ail daemon run）回 err SWITCH_NOT_SUPERVISED，已回滚过的 switch_id 再到回 err SWITCH_ALREADY_ROLLED_BACK（architecture.md 3.10）'}
+    - {t: phase,  dir: daemon->desk, kind: oneway, stage: rc, body: '{switch_id, phase, at}'}
+    - {t: result, dir: daemon->desk, kind: oneway, stage: rc,
+       body: '{switch_id, outcome: switched|rolled_back, version, reason?}；跨重启的切换在新连接上补发'}

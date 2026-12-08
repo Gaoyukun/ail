@@ -1,0 +1,19 @@
+version: 1
+program: npx
+args: [-y, '--package=@agentclientprotocol/claude-agent-acp@0.114.0', --, claude-agent-acp]
+env: {CLAUDE_CODE_AUTO_COMPACT_WINDOW: '400000'}
+config_ids: {mode: mode, model: model, thinking: effort}
+default_mode: bypassPermissions
+session_new_meta:
+  claudeCode:
+    options:
+      tools: [WebSearch, WebFetch]
+      allowedTools: ['mcp__ail__*', WebSearch, WebFetch]
+      strictMcpConfig: true
+reject_option_id_preference: [reject_once, reject]
+reject_permission_may_cancel_turn: false
+user_question_tool_names: [AskUserQuestion, ask_user_question]
+resume_method: resume_session
+usage_cost_mode: cumulative_session_usd
+reasoning_tokens_exposed: false
+cancel_grace_ms: 15000

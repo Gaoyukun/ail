@@ -1,0 +1,19 @@
+version: 1
+parallel: 8
+intents:
+  implement: implement
+  implement-frontend: implement-frontend
+  plan: plan
+  assist: assist
+  computer-use: computer-use
+  modeler: modeler
+  research: research
+  prototype: prototype
+  verify: verify
+  learn: learn
+  pm: pm
+  new-project: new-project
+  architect: architect
+  module-owner: module-owner
+idle_close_minutes: 30
+quota_rules: ["You['’]ve (hit|reached) your [^\\n]*limit"]

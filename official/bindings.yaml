@@ -1,0 +1,23 @@
+items:
+  - {scope: role, key: official/router, harness: codex, model: gpt-6.2-sol, thinking: high}
+  - {scope: role, key: official/implement, harness: claude, model: opus, thinking: xhigh}
+  - {scope: role, key: official/implement-frontend, harness: claude, model: opus, thinking: xhigh}
+  - {scope: role, key: official/implement-review, harness: devin, model: swe-2-1-medium, thinking: max}
+  - {scope: role, key: official/plan, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/plan-review, harness: devin, model: swe-2-1-medium, thinking: medium}
+  - {scope: role, key: official/assistant, harness: codex, model: gpt-6.2-sol, thinking: xhigh}
+  - {scope: role, key: official/computer-use, harness: codex, model: gpt-6.2-sol, thinking: xhigh}
+  - {scope: role, key: official/modeler, harness: claude, model: opus, thinking: xhigh}
+  - {scope: role, key: official/research, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/prototype, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/verify, harness: devin, model: swe-2-1-medium, thinking: max}
+  - {scope: role, key: official/teacher, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/pm, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/new-project, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/architect, harness: claude, model: opus, thinking: max}
+  - {scope: role, key: official/architect-review, harness: devin, model: swe-2-1-medium, thinking: max}
+  - {scope: role, key: official/module-owner, harness: claude, model: opus, thinking: xhigh}
+  - {scope: role, key: official/module-review, harness: devin, model: swe-2-1-medium, thinking: max}
+  - {scope: role, key: official/brief, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/media, harness: antigravity, model: gemini-4-neon, thinking: xhigh}
+  - {scope: role, key: official/reporter, harness: antigravity, model: gemini-4-neon, thinking: xhigh}

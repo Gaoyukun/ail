@@ -1,0 +1,55 @@
+:root {
+  --desk-color-scheme: light;
+  color-scheme: var(--desk-color-scheme);
+  --desk-paper: #faf9f5;
+  --desk-card: #ffffff;
+  --desk-sunken: #f0eee6;
+  --desk-line: #e8e6dc;
+  --desk-line-strong: #d9d6cb;
+  --desk-ink: #141413;
+  --desk-ink-soft: #3d3d3a;
+  --desk-muted: #6b6a64;
+  --desk-faint: #b0aea5;
+  --desk-accent: #d97757;
+  --desk-accent-ink: #b4552f;
+  --desk-accent-soft: #f6e9e2;
+  --desk-blue: #6a9bcc;
+  --desk-blue-ink: #3f6e9e;
+  --desk-blue-soft: #e6eef7;
+  --desk-green: #788c5d;
+  --desk-green-ink: #56693f;
+  --desk-green-soft: #e9eee2;
+  --desk-violet: #8b7bb8;
+  --desk-violet-ink: #62508f;
+  --desk-red: #b53b3b;
+  --desk-red-soft: #f8e7e4;
+  --desk-on-accent: #ffffff;
+
+  --desk-font: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  --desk-font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, STSong, SimSun, serif;
+  --desk-font-mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, monospace;
+
+  --desk-font-slide: "Segoe UI Variable Display", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC",
+    "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", sans-serif;
+
+  --desk-radius-2xs: 2px;
+  --desk-radius-xs: 4px;
+  --desk-radius-sm: 6px;
+  --desk-radius-md: 8px;
+  --desk-radius: 10px;
+  --desk-radius-lg: 12px;
+  --desk-radius-xl: 16px;
+  --desk-radius-pill: 999px;
+  --desk-shadow: 0 1px 2px rgb(20 20 19 / 0.05), 0 8px 28px rgb(20 20 19 / 0.07);
+  --desk-shadow-bar: 0 -8px 24px rgb(20 20 19 / 0.06);
+  --desk-shadow-slide: 0 4px 12px rgb(20 20 19 / 0.06), 0 24px 64px rgb(20 20 19 / 0.10);
+}
+
+:where(:focus-visible) {
+  outline: 2px solid var(--desk-accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--desk-accent) 35%, transparent);
+}

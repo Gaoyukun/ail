@@ -1,0 +1,146 @@
+import type { Artifact, Client, QueueEvent, ReportSummary, ReportVersion, Session, SessionDetail, VersionSwitch } from "../../src/domain/model.ts";
+
+export const EMPTY_PAGE = Object.freeze({ items: [], has_more: false });
+
+export const sessionOf = (overrides: Partial<Session> = {}): Session => ({
+  id: "s_1-1",
+  owner: "user",
+  workflow_id: null,
+  node_id: null,
+  parent_session_id: null,
+  goal_id: null,
+  role: "user",
+  permissions: [],
+  harness: "mock",
+  model: null,
+  thinking: null,
+  configs: [],
+  config_change: null,
+  client: "workstation",
+  machines: [],
+  interactive: true,
+  project: null,
+  cwd: "/home/user/scratch",
+  status: "ready",
+  queued_at: null,
+  wake_at: null,
+  schedulable: true,
+  talking: false,
+  paused: false,
+  process_alive: true,
+  close_failed: false,
+  idle_close_at: null,
+  close_sent_at: null,
+  quota: null,
+  error: null,
+  task_state: null,
+  rounds: 0,
+  context_epoch: 0,
+  created_at: 1_000,
+  open_turn: null,
+  ...overrides,
+});
+
+export const detailOf = (session: Session, extra: Partial<Pick<SessionDetail, "inbox" | "sub_calls">> = {}): SessionDetail => ({
+  ...session,
+  turns: [],
+  inbox: extra.inbox ?? [],
+  sub_calls: extra.sub_calls ?? [],
+});
+
+export const eventOf = (id: number, state: QueueEvent["state"], overrides: Partial<QueueEvent> = {}): QueueEvent => ({
+  id,
+  target_workflow_id: null,
+  source: "user",
+  origin_kind: "human",
+  source_ref: "desk",
+  kind: "user_request",
+  summary: `event ${id}`,
+  payload: null,
+  bytes: 10,
+  dedup_key: null,
+  goal_id: null,
+  workflow_id: null,
+  state,
+  consumed_session_id: null,
+  consumed_turn_id: null,
+  drop_reason: null,
+  created_at: 1_000 + id,
+  resolved_at: null,
+  ...overrides,
+});
+
+export const reportOf = (id: string, overrides: Partial<ReportSummary> = {}): ReportSummary => ({
+  seq: 1,
+  id,
+  kind: "review",
+  workflow_id: null,
+  session_id: "s_1-1",
+  goal_id: null,
+  name: id,
+  waiting: false,
+  version_count: 1,
+  latest: { version: 1, title: id, session: "s_1-1", role: "user", state: null, at: 1_000 },
+  ...overrides,
+});
+
+export const versionOf = (version: number, overrides: Partial<ReportVersion> = {}): ReportVersion => ({
+  version,
+  title: `version ${version}`,
+  session: "s_1-1",
+  role: "user",
+  state: "waiting",
+  at: 1_000 + version,
+  answer: null,
+  withdrawn_reason: null,
+  resolved_at: null,
+  feedback: [],
+  entry: "index.html",
+  page: `/api/reports/r_1/versions/${version}/files/index.html`,
+  question: false,
+  share: { shared: false, url: null },
+  ...overrides,
+});
+
+export const clientOf = (name: string, overrides: Partial<Client> = {}): Client => ({
+  name,
+  online: true,
+  state: "online",
+  is_main: false,
+  os: "linux",
+  arch: "x86_64",
+  version: "0.2.0",
+  capabilities: ["pty", "jobs"],
+  harnesses: [
+    { name: "claude", version: "1.0.0" },
+    { name: "codex", version: "0.9.0" },
+  ],
+  home: "/home/user",
+  joined_at: 1_000,
+  last_seen_at: 2_000,
+  active_switch: null,
+  ...overrides,
+});
+
+export const artifactOf = (sha256: string, overrides: Partial<Artifact> = {}): Artifact => ({
+  sha256,
+  size: 4,
+  uploaded_at: 3_000,
+  version: "0.2.1",
+  os: "linux",
+  arch: "x86_64",
+  ...overrides,
+});
+
+export const switchOf = (id: number, overrides: Partial<VersionSwitch> = {}): VersionSwitch => ({
+  id,
+  client: "workstation",
+  from_version: "0.2.0",
+  to_version: "0.2.1",
+  artifact_sha256: "a".repeat(64),
+  phase: "failed",
+  error: null,
+  started_at: 4_000 + id,
+  ended_at: 5_000 + id,
+  ...overrides,
+});

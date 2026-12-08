@@ -1,0 +1,315 @@
+# 人类 CLI 与 MCP 垫片的完整命令树（ail-cli）。
+# 门禁 1：实现里的命令路径与选项集合 == 本文件全部条目减去门禁 1 测试旁的未实现清单（见 architecture.md 第 9 节）。
+# stage：该条目最晚在哪个阶段实现（m1 = 里程碑 1，rc = v0.1.0-rc）。
+# via：local = 只在本机执行；control = 调 Desk control 监听面的 HTTP 接口；join = 调 Desk join 监听面。
+# 选项名不带值说明：value 为 true 的选项要带值；required 为 true 的缺了即用法错误（退出码 2）。
+version: 1
+commands:
+  - path: [version]
+    summary: 打印 `ail <版本> (<提交短哈希>) <目标三元组>`，退出码 0
+    via: local
+    options: []
+    stage: m1
+
+  - path: [desk, run]
+    summary: 前台运行 Desk；读 <data-dir>/desk.toml，就绪后打印一行含各监听面实际地址的就绪日志
+    via: local
+    options:
+      - {name: --data-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: m1
+
+  - path: [desk, install]
+    summary: 先像 desk run 启动时一样校验数据目录与 desk.toml（CONFIG_MISSING、INSTANCE_MISMATCH、DATA_DIR_FOREIGN），不通过即退出、不复制不注册；同名服务 ail-desk-<instance> 已注册报 ALREADY_INSTALLED，同样不复制不注册；再把当前可执行文件复制到 <data-dir>/bin/、写入拉起器，注册并启动运行拉起器的常驻服务 ail-desk-<instance>；平台服务工具失败报 SERVICE_FAILED（architecture.md 3.10）
+    via: local
+    options:
+      - {name: --data-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: rc
+
+  - path: [desk, uninstall]
+    summary: 停止并删除常驻服务 ail-desk-<instance> 与拉起器；数据目录保留；没有这个服务报 NOT_INSTALLED；服务不是 ail install 写的（原样不动）、平台服务工具失败或卸载后仍有残留进程报 SERVICE_FAILED（architecture.md 3.10）
+    via: local
+    options:
+      - {name: --instance, value: true, required: true}
+    stage: rc
+
+  - path: [desk, join-code]
+    summary: 生成一次性配对码（含 Desk CA 证书指纹），打印配对码与过期时间
+    via: control
+    options:
+      - {name: --control, value: true, required: true}
+    stage: m1
+
+  - path: [desk, ui, push]
+    summary: 把 --dir（web/dist，含 shell.json）打成 tar.gz 经 PUT /api/ui/shell 上传为生效外壳，打印回执 {build, commit, source}；Desk 拒收即打印码与原文、退出码 1（ui/shell.yaml）
+    via: control
+    options:
+      - {name: --control, value: true, required: true}
+      - {name: --dir, value: true, required: true}
+    stage: rc
+
+  - path: [desk, ui, activate]
+    summary: 经 POST /api/ui/shell/activate 切到保留的上传外壳 --build，或 embedded 回到内嵌外壳，打印回执 {build, source}
+    via: control
+    options:
+      - {name: --control, value: true, required: true}
+      - {name: --build, value: true, required: true}
+    stage: rc
+
+  - path: [desk, ui, status]
+    summary: 打印 GET /api/ui/shell（生效、内嵌、保留的上传外壳与启动时被拒的构建）
+    via: control
+    options:
+      - {name: --control, value: true, required: true}
+    stage: rc
+
+  - path: [join]
+    summary: 用配对码向 Desk 的 join 面换取客户端证书，写 <state-dir>/daemon.toml 与 identity/；首次连接即按配对码里的指纹校验 Desk 证书；--projects-dir 是本机项目平铺检出的目录
+    via: join
+    options:
+      - {name: ADDR, value: true, required: true, positional: true}
+      - {name: --code, value: true, required: true}
+      - {name: --name, value: true, required: true}
+      - {name: --state-dir, value: true, required: true}
+      - {name: --projects-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: m1
+
+  - path: [leave]
+    summary: 经长连接通知 Desk 注销本 Client，确认后删除 identity/ 与 daemon.toml；常驻服务在运行时拒绝执行
+    via: join
+    options:
+      - {name: --state-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: rc
+
+  - path: [daemon, run]
+    summary: 前台运行 Daemon；读 <state-dir>/daemon.toml 连上 Desk，断线自动重连
+    via: local
+    options:
+      - {name: --state-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: m1
+
+  - path: [daemon, install]
+    summary: 先像 daemon run 启动时一样校验状态目录与 daemon.toml（没入网即 CONFIG_MISSING；INSTANCE_MISMATCH、DATA_DIR_FOREIGN），不通过即退出、不复制不注册；同名服务 ail-daemon-<instance> 已注册报 ALREADY_INSTALLED，同样不复制不注册；再把当前可执行文件复制到 <state-dir>/bin/、写入拉起器，注册并启动运行拉起器的常驻服务 ail-daemon-<instance>（Linux systemd 用户单元 + linger；Windows 当前用户登录启动的计划任务）；平台服务工具失败报 SERVICE_FAILED（architecture.md 3.10）
+    via: local
+    options:
+      - {name: --state-dir, value: true, required: true}
+      - {name: --instance, value: true, required: true}
+    stage: rc
+
+  - path: [daemon, uninstall]
+    summary: 停止并删除常驻服务 ail-daemon-<instance> 与拉起器；状态目录保留，不关 linger；没有这个服务报 NOT_INSTALLED；服务不是 ail install 写的（原样不动）、平台服务工具失败或卸载后仍有残留进程报 SERVICE_FAILED（architecture.md 3.10）
+    via: local
+    options:
+      - {name: --instance, value: true, required: true}
+    stage: rc
+
+  - path: [mcp]
+    summary: Harness 用的 stdio MCP 垫片；只读环境变量 AIL_MCP_ENDPOINT 与 AIL_SESSION_AUTH，缺任一即退出码 2
+    via: local
+    options: []
+    stage: m1
+
+  - path: [hook-deny]
+    summary: Harness 钩子调用的白名单拦截器；从 stdin 读一份钩子输入 JSON、向 stdout 写决定：默认拒绝，仅放行 AIL_ALLOW_MCP_SERVER 指定的 MCP 服务、AIL_ALLOW_TOOLS 列出的自带工具，以及 AIL_ALLOW_READ_TOOL 在 AIL_ALLOW_READ_DIR 内的普通文件；输入认不出即退出码 1
+    via: local
+    options: []
+    stage: m1
+
+  - path: [event, emit]
+    summary: 以 source=plugin 向 Desk 统一事件入站接口投递一条事件；保留 kind 报 RESERVED_EVENT_KIND，超限报 EVENT_TOO_LARGE
+    via: control
+    options:
+      - {name: --control, value: true, required: true}
+      - {name: --plugin, value: true, required: true}
+      - {name: --kind, value: true, required: true}
+      - {name: --summary, value: true, required: true}
+      - {name: --payload-file, value: true, required: false}
+      - {name: --idempotency-key, value: true, required: false}
+    stage: rc
+
+# 行为用例：x_5_ 测试逐条执行（临时目录、随机端口、testkit 起 Desk），断言退出码与输出片段。每个命令至少一条（验收 X.5）。
+# cases 是 stage: m1 命令的用例，全部在跑；stage: rc 命令的用例在文件末尾的 rc_cases。
+cases:
+  - id: version-prints
+    argv: [version]
+    expect: {exit: 0, stdout_matches: '^ail \d+\.\d+\.\d+(-[0-9A-Za-z.]+)? \([0-9a-f]{7,}\) [a-z0-9_]+-[a-z0-9_]+-[a-z0-9_]+(-[a-z0-9_]+)?$'}
+  - id: desk-run-requires-instance
+    argv: [desk, run, --data-dir, '{tmp}/d']
+    expect: {exit: 2, stderr_contains: --instance}
+  - id: desk-run-missing-config
+    argv: [desk, run, --data-dir, '{tmp}/empty', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: CONFIG_MISSING}
+  - id: desk-run-wildcard-bind
+    setup: {desk_toml: {listen: {control: ['0.0.0.0:0'], join: ['127.0.0.1:0']}}}
+    argv: [desk, run, --data-dir, '{data_dir}', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: WILDCARD_BIND_FORBIDDEN}
+  - id: desk-run-instance-mismatch
+    setup: {marker: {kind: desk, instance: other}}
+    argv: [desk, run, --data-dir, '{data_dir}', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: INSTANCE_MISMATCH}
+  - id: daemon-run-foreign-dir
+    setup: {marker: {kind: desk, instance: dev-x5}}
+    argv: [daemon, run, --state-dir, '{data_dir}', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: DATA_DIR_FOREIGN}
+  - id: mcp-requires-env
+    argv: [mcp]
+    env_remove: [AIL_MCP_ENDPOINT, AIL_SESSION_AUTH]
+    expect: {exit: 2, stderr_contains: AIL_MCP_ENDPOINT}
+  - id: hook-deny-builtin-tool
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "run_command", "args": {"CommandLine": "dir"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-pretooluse-event
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "apply_patch"}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: deny}}}
+  - id: hook-deny-read-inside-draft
+    setup: {files: ['{tmp}/draft/a.png']}
+    env: {AIL_ALLOW_READ_TOOL: read_file, AIL_ALLOW_READ_DIR: '{tmp}/draft'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "read_file", "args": {"Path": "{tmp}/draft/a.png"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: allow}}
+  - id: hook-deny-read-outside-draft
+    setup: {files: ['{tmp}/other.png']}
+    env: {AIL_ALLOW_READ_TOOL: read_file, AIL_ALLOW_READ_DIR: '{tmp}/draft'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "read_file", "args": {"Path": "{tmp}/other.png"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-read-escape-by-link
+    setup: {files: ['{tmp}/secret.txt'], dir_link: {from: '{tmp}/draft/up', to: '{tmp}'}}
+    env: {AIL_ALLOW_READ_TOOL: read_file, AIL_ALLOW_READ_DIR: '{tmp}/draft'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "read_file", "args": {"Path": "{tmp}/draft/up/secret.txt"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-other-tool-with-read-allowed
+    env: {AIL_ALLOW_READ_TOOL: read_file, AIL_ALLOW_READ_DIR: '{tmp}/draft'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "write_file", "args": {"Path": "{tmp}/draft/a.txt"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-unrecognized-input
+    argv: [hook-deny]
+    stdin: '{"foo": 1}'
+    expect: {exit: 1}
+  - id: hook-deny-agy-allow-ail-mcp
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "ail", "ToolName": "view", "Arguments": {"path": "a"}}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: allow}}
+  - id: hook-deny-agy-deny-global-mcp
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "evil-global", "ToolName": "ping"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-agy-deny-eager-mcp-spoof
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "mcp_ail_evil_foo", "args": {}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: deny}}
+  - id: hook-deny-agy-allow-web-search
+    env: {AIL_ALLOW_TOOLS: 'search_web,read_url_content'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "search_web", "args": {"query": "rust"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: allow}}
+  - id: hook-deny-agy-allow-read-url
+    env: {AIL_ALLOW_TOOLS: 'search_web,read_url_content'}
+    argv: [hook-deny]
+    stdin: '{"toolCall": {"name": "read_url_content", "args": {"Url": "https://example.com"}}}'
+    expect: {exit: 0, stdout_json_contains: {decision: allow}}
+  - id: hook-deny-devin-allow-ail-list
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "mcp_list_tools", "tool_input": {"server_name": "ail"}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: allow}}}
+  - id: hook-deny-devin-allow-ail-call
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "mcp__ail__view", "tool_input": {"path": "a"}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: allow}}}
+  - id: hook-deny-devin-deny-global-provenance
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "mcp__ail__view", "tool_input": {}, "tool_provenance": {"type": "mcp", "server": "ail", "path": "mcp_config.json"}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: deny}}}
+  - id: hook-deny-devin-deny-double-underscore-spoof
+    env: {AIL_ALLOW_MCP_SERVER: ail}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "mcp__ail__fake__ping", "tool_input": {}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: deny}}}
+  - id: hook-deny-devin-allow-web-search
+    env: {AIL_ALLOW_TOOLS: 'web_search,webfetch'}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "web_search", "tool_input": {"query": "rust"}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: allow}}}
+  - id: hook-deny-devin-allow-webfetch
+    env: {AIL_ALLOW_TOOLS: 'web_search,webfetch'}
+    argv: [hook-deny]
+    stdin: '{"hook_event_name": "PreToolUse", "tool_name": "webfetch", "tool_input": {"url": "https://example.com"}}'
+    expect: {exit: 0, stdout_json_contains: {hookSpecificOutput: {hookEventName: PreToolUse, permissionDecision: allow}}}
+  - id: join-bad-code
+    setup: {desk: running}
+    argv: [join, '{join_addr}', --code, not-a-code, --name, c1, --state-dir, '{tmp}/s', --projects-dir, '{tmp}/p', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: JOIN_CODE_INVALID}
+  - id: join-then-run-online
+    setup: {desk: running, join_code: fresh}
+    steps:
+      - argv: [join, '{join_addr}', --code, '{join_code}', --name, c1, --state-dir, '{tmp}/s', --projects-dir, '{tmp}/p', --instance, dev-x5]
+        expect: {exit: 0}
+      - argv: [daemon, run, --state-dir, '{tmp}/s', --instance, dev-x5]
+        background: true
+      - http: {plane: control, method: GET, path: /api/clients}
+        expect: {status: 200, json_contains: {items: [{name: c1, online: true}]}}
+  - id: join-code-reuse-rejected
+    setup: {desk: running, join_code: used}
+    argv: [join, '{join_addr}', --code, '{join_code}', --name, c2, --state-dir, '{tmp}/s2', --projects-dir, '{tmp}/p2', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: JOIN_CODE_INVALID}
+
+# stage: rc 命令的用例：所测命令从门禁 1 未实现清单删掉的同一次提交里由 x_5_ 接上；rc 验收时 cases 与 rc_cases 全部在跑。
+# 字段同 cases，另有：{control_addr} 是 setup desk: running 起的 Desk 的 control 地址（同 desk join-code 的 --control）；
+# setup.payload_file: {path, bytes} 写一个总长恰为 bytes 字节的 JSON 对象文件。
+# 安装类用例只走注册之前就失败的路径，测试不在机器上注册常驻服务；真实安装、自启与卸载见验收 E02.5。
+rc_cases:
+  - id: event-emit-accepted
+    setup: {desk: running}
+    steps:
+      - argv: [event, emit, --control, '{control_addr}', --plugin, mail-watch, --kind, external.notice, --summary, 'new mail']
+        expect: {exit: 0, stdout_matches: '^id: \d+$'}
+      - http: {plane: control, method: GET, path: /api/events}
+        expect: {status: 200, json_contains: {items: [{source: plugin, origin_kind: plugin, kind: external.notice, summary: 'new mail'}]}}
+  - id: event-emit-reserved-kind
+    setup: {desk: running}
+    argv: [event, emit, --control, '{control_addr}', --plugin, mail-watch, --kind, workflow.done, --summary, x]
+    expect: {exit: 1, stderr_contains: RESERVED_EVENT_KIND}
+  - id: event-emit-too-large
+    setup: {desk: running, payload_file: {path: '{tmp}/big.json', bytes: 8300}}
+    argv: [event, emit, --control, '{control_addr}', --plugin, mail-watch, --kind, external.notice, --summary, x, --payload-file, '{tmp}/big.json']
+    expect: {exit: 1, stderr_contains: EVENT_TOO_LARGE}
+  - id: leave-requires-instance
+    argv: [leave, --state-dir, '{tmp}/s']
+    expect: {exit: 2, stderr_contains: --instance}
+  - id: leave-refused-while-daemon-runs
+    setup: {desk: running, join_code: fresh}
+    steps:
+      - argv: [join, '{join_addr}', --code, '{join_code}', --name, c1, --state-dir, '{tmp}/s', --projects-dir, '{tmp}/p', --instance, dev-x5]
+        expect: {exit: 0}
+      - argv: [daemon, run, --state-dir, '{tmp}/s', --instance, dev-x5]
+        background: true
+      - http: {plane: control, method: GET, path: /api/clients}
+        expect: {status: 200, json_contains: {items: [{name: c1, online: true}]}}
+      - argv: [leave, --state-dir, '{tmp}/s', --instance, dev-x5]
+        expect: {exit: 1, stderr_contains: DATA_DIR_LOCKED}
+  - id: desk-install-missing-config
+    argv: [desk, install, --data-dir, '{tmp}/empty', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: CONFIG_MISSING}
+  - id: desk-uninstall-requires-instance
+    argv: [desk, uninstall]
+    expect: {exit: 2, stderr_contains: --instance}
+  - id: daemon-install-not-joined
+    argv: [daemon, install, --state-dir, '{tmp}/empty', --instance, dev-x5]
+    expect: {exit: 1, stderr_contains: CONFIG_MISSING}
+  - id: daemon-uninstall-requires-instance
+    argv: [daemon, uninstall]
+    expect: {exit: 2, stderr_contains: --instance}

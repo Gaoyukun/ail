@@ -1,0 +1,151 @@
+# GitOps 与 Worktree 收尾（ail-git；architecture.md 3.8；上游 E04 §3）。
+# 测试以 contract_git_ 与 e04_1_ 开头，用真实 git（>= 2.40）在临时目录建仓；故障注入经 ail-testkit 的 FaultGit。
+# fault.fail_command 是 git 参数开头的一个或几个词（如 merge-tree、'worktree remove'），第一次碰到时不执行、以 128 退出并带 stderr；
+# fault.fail_after 是那一步做完之后报 GIT_FAILED（squash_commit_written：commit-tree 写好了提交、目标分支还没推进；worktree_dir_removed：目录已删）。
+# 约定：项目检出在所在机的 <projects-dir>/<project>/，由 aiL 管理，停在目标分支且保持干净；
+#       Worktree 在 <projects-dir>/.worktrees/<name>/<project>/，
+#       分支名 ail/<name>；合入提交的信息末尾带 trailer `Ail-Worktree: <worktree_id>`，用于中断后的幂等续做。
+version: 1
+cases:
+  - id: add-creates-branch-and-dir
+    given: {main_commits: 1}
+    do: {worktree_add: {name: t1}}
+    expect: {dir_exists: '.worktrees/t1/<project>', branch: ail/t1, branch_points_to: main_head}
+
+  - id: inspect-reports-changes
+    given: {worktree: t1, edits: [{write: src/a.txt}, {commit: true}, {write: src/b.txt}]}
+    do: {inspect: {name: t1, base: main_head}}
+    expect: {clean: false, changed_paths: [src/a.txt, src/b.txt]}
+
+  - id: land-one-squash-commit
+    given: {worktree: t1, commits_in_worktree: 3, clean: true}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: 'feat: x'}}
+    expect:
+      main_new_commits: 1
+      new_commit_parent: previous_main_head
+      new_commit_tree_contains_all_worktree_changes: true
+      message_trailer: 'Ail-Worktree: <worktree_id>'
+      dir_exists: false
+      branch_exists: false
+      checkout_head: new_commit
+      checkout_clean: true
+
+  - id: land-after-main-advanced
+    given: {worktree: t1, edits_in_worktree: [src/a.txt], main_advanced_meanwhile: [src/z.txt]}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {main_new_commits: 1, new_commit_parent: advanced_main_head, tree_has: [src/a.txt, src/z.txt]}
+
+  - id: land-conflict-keeps-worktree
+    given: {worktree: t1, edits_in_worktree: [{path: src/a.txt, content: x}], main_advanced_meanwhile: [{path: src/a.txt, content: y}]}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {error: MERGE_CONFLICT, main_new_commits: 0, dir_exists: true, branch_exists: true, checkout_clean: true}
+
+  - id: land-head-mismatch
+    given: {worktree: t1, commits_in_worktree: 1}
+    do: {land: {name: t1, target: main, expected_head: '0000000000000000000000000000000000000000', message: m}}
+    expect: {error: HEAD_MISMATCH, main_new_commits: 0, dir_exists: true}
+
+  - id: land-dirty-worktree
+    given: {worktree: t1, commits_in_worktree: 1, uncommitted: [src/c.txt]}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {error: WORKTREE_DIRTY, main_new_commits: 0, dir_exists: true}
+
+  - id: land-dirty-checkout
+    given: {worktree: t1, commits_in_worktree: 1, checkout_uncommitted: [README.md]}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {error: CHECKOUT_DIRTY, main_new_commits: 0, dir_exists: true}
+
+  - id: land-nothing
+    given: {worktree: t1, commits_in_worktree: 0}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {error: NOTHING_TO_LAND, main_new_commits: 0, dir_exists: true}
+
+  - id: land-excludes-untracked-build-output
+    given: {worktree: t1, edits_in_worktree: [src/a.txt], gitignored_files_present: [target/x.o, node_modules/m.js]}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {tree_has: [src/a.txt], tree_lacks: [target/x.o, node_modules/m.js]}
+
+  - id: land-resume-after-commit
+    fault: {fail_after: squash_commit_written}
+    given: {worktree: t1, commits_in_worktree: 2}
+    do: {land_twice: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {first: GIT_FAILED, second: ok, main_new_commits: 1, dir_exists: false, branch_exists: false}
+
+  - id: land-resume-after-dir-removed
+    fault: {fail_after: worktree_dir_removed}
+    given: {worktree: t1, commits_in_worktree: 2}
+    do: {land_twice: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {first: GIT_FAILED, second: ok, main_new_commits: 1, branch_exists: false}
+
+  - id: discard-removes-all
+    given: {worktree: t1, commits_in_worktree: 2, uncommitted: [x.txt]}
+    do: {discard: {name: t1}}
+    expect: {main_new_commits: 0, dir_exists: false, branch_exists: false}
+
+  - id: git-failed-carries-detail
+    fault: {fail_command: 'merge-tree', stderr: 'fatal: boom'}
+    given: {worktree: t1, commits_in_worktree: 1}
+    do: {land: {name: t1, target: main, expected_head: worktree_head, message: m}}
+    expect: {error: GIT_FAILED, detail_contains: ['merge-tree', 'fatal: boom']}
+
+# spec_write 合入关口（经 worktree(finish) 工具，e04_5_ 开头）：
+gate_cases:
+  - id: finish-without-spec-write-touching-spec
+    session_permissions: [workspace_read, workspace_write, worktree_manage]
+    edits_in_worktree: [.ail/spec/architecture.md]
+    expect: {tool_error_prefix: 'SPEC_WRITE_DENIED:', main_new_commits: 0, dir_exists: true}
+  - id: finish-with-spec-write
+    session_permissions: [workspace_read, workspace_write, worktree_manage, spec_write]
+    edits_in_worktree: [.ail/spec/architecture.md]
+    expect: {main_new_commits: 1}
+  - id: finish-without-spec-write-other-paths
+    session_permissions: [workspace_read, workspace_write, worktree_manage]
+    edits_in_worktree: [src/a.txt, spec/contracts/x.yaml]
+    expect: {main_new_commits: 1}
+
+# Worktree 归属强校验（经 worktree 工具，e04_4_ 开头，rc）：finish 与 drop 只认调用它的会话 start 的 Worktree。
+# opened_by：caller 是调用者自己经 worktree(start) 开的；another_session 是别的会话开的；
+#            workflow 是归 Workflow 管的（worktrees 行上 workflow_id 非空、session_id 为空）。
+# 被拒时 Git 与 worktrees 行都不变（row_state 仍是 active）。
+ownership_cases:
+  - id: finish-another-sessions-worktree
+    opened_by: another_session
+    action: finish
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', main_new_commits: 0, dir_exists: true, branch_exists: true, row_state: active}
+  - id: drop-another-sessions-worktree
+    opened_by: another_session
+    action: drop
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', dir_exists: true, branch_exists: true, row_state: active}
+  - id: finish-a-workflows-worktree
+    opened_by: workflow
+    action: finish
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', main_new_commits: 0, dir_exists: true, branch_exists: true, row_state: active}
+  - id: drop-a-workflows-worktree
+    opened_by: workflow
+    action: drop
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', dir_exists: true, branch_exists: true, row_state: active}
+  - id: finish-own-worktree
+    opened_by: caller
+    action: finish
+    expect: {main_new_commits: 1, dir_exists: false, branch_exists: false, row_state: merged}
+
+# 续做不丢改动（经 worktree(finish)，e04_1_ 开头，rc）：第一次 finish 已把 Squash Commit 合进目标分支，
+# 删 Worktree 目录时失败（Windows 上文件被占着就是这样），错误在这次工具调用的回复里；之后照 between 在 Worktree 里改动
+# （步骤同 cases 的 edits），再 finish 一次。kept_paths：第二次之后这些文件仍在 Worktree 里；
+# branch_head: after_between 指临时分支仍在 between 之后的提交上；error_names_landed_commit 指第二次的错误原文里有合入提交的哈希。
+resume_cases:
+  - id: retry-unchanged-resumes
+    fault: {fail_command: 'worktree remove', stderr: 'error: failed to delete the worktree: Permission denied'}
+    commits_in_worktree: 2
+    between: []
+    expect: {first: GIT_FAILED, first_detail_contains: ['worktree remove', 'Permission denied'], second: ok, main_new_commits: 1, dir_exists: false, branch_exists: false, row_state: merged}
+  - id: retry-after-new-commit-keeps-it
+    fault: {fail_command: 'worktree remove', stderr: 'error: failed to delete the worktree: Permission denied'}
+    commits_in_worktree: 2
+    between: [{write: src/n.txt}, {commit: true}]
+    expect: {first: GIT_FAILED, second: HEAD_MISMATCH, error_names_landed_commit: true, main_new_commits: 1, dir_exists: true, branch_exists: true, branch_head: after_between, kept_paths: [src/n.txt], row_state: active}
+  - id: retry-after-uncommitted-edit-keeps-it
+    fault: {fail_command: 'worktree remove', stderr: 'error: failed to delete the worktree: Permission denied'}
+    commits_in_worktree: 2
+    between: [{write: src/n.txt}]
+    expect: {first: GIT_FAILED, second: WORKTREE_DIRTY, error_names_landed_commit: true, main_new_commits: 1, dir_exists: true, branch_exists: true, kept_paths: [src/n.txt], row_state: active}

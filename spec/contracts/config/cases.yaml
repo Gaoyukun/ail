@@ -1,0 +1,472 @@
+# 声明式配置与 Catalog 构建（ail-config；architecture.md 3.3）。测试以 contract_config_ 开头：
+# 把 files 当作各仓已提交的内容（键为 <项目名>/<仓内路径>），连同 clients、bindings 调 Catalog::build，断言 expect。
+# 所有用例隐含内嵌 official（其角色、模板、意图、Harness 定义按 official 实际内容参与校验）。
+# expect: ok，或 errors（顺序无关；每条至少带 file、key 与 code，key 为点号与 [下标] 组成的键路径）。
+# 任一错误即整份拒收：Catalog 不变，保留上一份合法配置。
+#
+# 格式速记（完整字段即本文件合法样例中出现的全部字段；未知键一律 CONFIG_SCHEMA）：
+#   <main>/.ail/main.yaml   version、projects[{name, kind: main|repo|plugin, client（仅 repo 必填）, remote?, branch?（默认 main）,
+#                           meta?, archived?, intents?}]、intents?（意图名 → 模板引用）、shortcuts?[{name, project, argv, timeout_s}]
+#   <main>/.ail/hosts.md    可选；集群主机约定（Markdown，不是 UTF-8 即 CONFIG_PARSE）；主仓其余文件一律 CONFIG_SCHEMA
+#   <plugin>/.ail/plugin.yaml  version、roles[]、workflows[]、goals[]、resources[]、ui?（{path}：仓内的预构建包目录或带 package.json 的源码目录，每个插件至多一个）；
+#                              提示词在 .ail/prompts/，脚本在 .ail/scripts/
+#   角色：{name, prompt, permissions, tier?} 或 {name, executor: script, script: {mode: exit_code|report_file, argv, timeout_s}, permissions}
+#         或 {name, executor: script, http: {url, timeout_s}, permissions}；argv 里的 {plugin} 在执行时换成该插件 .ail/ 物化目录
+#   引用：本插件内写短名；official 的写 official/<名>；引用其他插件即 PLUGIN_CROSS_REFERENCE
+version: 1
+cases:
+  - id: minimal-valid
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main}
+    expect: ok
+
+  - id: main-hosts-optional
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main}
+      main/.ail/hosts.md: |
+        # Hosts
+        - linux-builder: builds and runs the tests
+        - workstation: runs the harnesses
+    expect: ok
+
+  - id: main-stray-files
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main}
+      main/.ail/hosts.md: '# Hosts'
+      main/README.md: 'main'
+      main/.ail/other.yaml: 'version: 1'
+    expect: {errors: [{file: main/README.md, key: '', code: CONFIG_SCHEMA}, {file: main/.ail/other.yaml, key: '', code: CONFIG_SCHEMA}]}
+
+  - id: plugin-main-only-files
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: tools, kind: plugin}]
+      main/.ail/hosts.md: '# Hosts'
+      tools/.ail/plugin.yaml: 'version: 1'
+      tools/.ail/hosts.md: '# Hosts'
+      tools/.ail/main.yaml: 'version: 1'
+    expect: {errors: [{file: tools/.ail/hosts.md, key: '', code: CONFIG_SCHEMA}, {file: tools/.ail/main.yaml, key: '', code: CONFIG_SCHEMA}]}
+
+  - id: full-valid
+    clients: [pc, linux]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}, {scope: role, key: tools/reviewer, harness: codex, model: gpt-x}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main}
+          - {name: tools, kind: plugin}
+          - {name: app, kind: repo, client: linux, remote: 'https://example.invalid/app.git', branch: trunk, intents: {lint: tools/lint-gate}}
+          - {name: app-docs, kind: repo, client: linux, meta: app}
+        intents:
+          review: tools/review-flow
+        shortcuts:
+          - {name: backup, project: main, argv: [python, scripts/backup.py], timeout_s: 600}
+      tools/.ail/plugin.yaml: |
+        version: 1
+        roles:
+          - {name: reviewer, prompt: prompts/reviewer.md, permissions: [workspace_read, observe_detail], tier: strong}
+          - name: lint
+            executor: script
+            script: {mode: exit_code, argv: [sh, '{plugin}/scripts/lint.sh'], timeout_s: 600}
+            permissions: []
+        workflows:
+          - name: lint-gate
+            role_class: worker
+            graph: execute
+            closing_mode: none
+            chain:
+              - {node: check, role: lint}
+          - name: review-flow
+            role_class: worker
+            graph: execute
+            closing_mode: git_archive
+            chain:
+              - {node: build, role: official/implement}
+              - {node: review, role: reviewer, rollback_to: build, max_rounds: 3}
+        goals:
+          - name: nightly
+            input_schema: {type: object, properties: {note: {type: string}}, additionalProperties: false}
+            nodes:
+              - {id: lint, workflow: lint-gate}
+        resources:
+          - {name: gpu, match: ['\bnvidia-smi\b'], capacity: 1}
+        ui: {path: ui/dist}
+      tools/.ail/prompts/reviewer.md: '审阅改动。'
+      tools/.ail/scripts/lint.sh: 'exit 0'
+    expect: ok
+
+  - id: yaml-syntax
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: "version: 1\nprojects: [\n"
+    expect: {errors: [{file: main/.ail/main.yaml, key: '', code: CONFIG_PARSE}]}
+
+  - id: unknown-key
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main, colour: blue}
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[0].colour', code: CONFIG_SCHEMA}]}
+
+  - id: wrong-version
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 2
+        projects: [{name: main, kind: main}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: version, code: CONFIG_SCHEMA}]}
+
+  - id: no-main-project
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: app, kind: repo, client: pc}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: projects, code: CONFIG_SCHEMA}]}
+
+  - id: repo-needs-client
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: app, kind: repo}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[1].client', code: CONFIG_SCHEMA}]}
+
+  - id: plugin-must-not-name-client
+    clients: [pc, linux]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: tools, kind: plugin, client: linux}]
+      tools/.ail/plugin.yaml: 'version: 1'
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[1].client', code: MAIN_LOCK_VIOLATION}]}
+
+  - id: unknown-client
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: app, kind: repo, client: ghost}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[1].client', code: UNKNOWN_CLIENT}]}
+
+  - id: duplicate-project
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: app, kind: repo, client: pc}, {name: app, kind: repo, client: pc}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[2].name', code: DUPLICATE_NAME}]}
+
+  - id: meta-two-levels
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects:
+          - {name: main, kind: main}
+          - {name: a, kind: repo, client: pc}
+          - {name: b, kind: repo, client: pc, meta: a}
+          - {name: c, kind: repo, client: pc, meta: b}
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'projects[3].meta', code: META_DEPTH}]}
+
+  - id: shortcut-unknown-project
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}]
+        shortcuts: [{name: x, project: nope, argv: [echo], timeout_s: 10}]
+    expect: {errors: [{file: main/.ail/main.yaml, key: 'shortcuts[0].project', code: UNKNOWN_PROJECT}]}
+
+  - id: plugin-missing-plugin-yaml
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: tools, kind: plugin}]
+    expect: {errors: [{file: tools/.ail/plugin.yaml, key: '', code: CONFIG_MISSING}]}
+
+  - id: plugin-env-coupling
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: tools, kind: plugin}]
+      tools/.ail/plugin.yaml: |
+        version: 1
+        roles:
+          - {name: r, prompt: prompts/r.md, permissions: [], model: opus}
+      tools/.ail/prompts/r.md: 'x'
+    expect: {errors: [{file: tools/.ail/plugin.yaml, key: 'roles[0].model', code: PLUGIN_ENV_COUPLING_FORBIDDEN}]}
+
+  - id: plugin-cross-reference
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: a, kind: plugin}, {name: b, kind: plugin}]
+      a/.ail/plugin.yaml: |
+        version: 1
+        roles: [{name: r, prompt: prompts/r.md, permissions: []}]
+      a/.ail/prompts/r.md: 'x'
+      b/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - {name: w, role_class: worker, graph: execute, closing_mode: none, chain: [{node: n, role: a/r}]}
+    expect: {errors: [{file: b/.ail/plugin.yaml, key: 'workflows[0].chain[0].role', code: PLUGIN_CROSS_REFERENCE}]}
+
+  - id: unknown-role
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - {name: w, role_class: worker, graph: execute, closing_mode: none, chain: [{node: n, role: ghost}]}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].chain[0].role', code: UNKNOWN_ROLE}]}
+
+  - id: prompt-file-missing
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        roles: [{name: r, prompt: prompts/none.md, permissions: []}]
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'roles[0].prompt', code: CONFIG_MISSING}]}
+
+  - id: script-outside-scripts-dir
+    clients: [pc]
+    main_client: pc
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        roles:
+          - {name: s, executor: script, script: {mode: exit_code, argv: [sh, '{plugin}/../evil.sh'], timeout_s: 10}, permissions: []}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'roles[0].script.argv[1]', code: INVALID_TEMPLATE}]}
+
+  - id: explore-must-be-plain-worker
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - {name: w, role_class: worker, graph: explore, closing_mode: git_archive, chain: [{node: n, role: official/research}]}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].closing_mode', code: INVALID_TEMPLATE}]}
+
+  - id: budget-exempt-only-verify-like
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - {name: w, role_class: worker, graph: execute, closing_mode: git_archive, budget_exempt: true, chain: [{node: n, role: official/implement}]}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].budget_exempt', code: INVALID_TEMPLATE}]}
+
+  - id: rollback-must-point-back
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - name: w
+            role_class: worker
+            graph: execute
+            closing_mode: none
+            chain:
+              - {node: a, role: official/implement, rollback_to: b, max_rounds: 2}
+              - {node: b, role: official/verify}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].chain[0].rollback_to', code: INVALID_TEMPLATE}]}
+
+  - id: git-archive-exit-needs-gate
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        workflows:
+          - {name: w, role_class: worker, graph: execute, closing_mode: git_archive, chain: [{node: a, role: official/implement}]}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].chain', code: INVALID_TEMPLATE}]}
+
+  - id: plugin-cannot-define-orchestrators
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        goals:
+          - name: g
+            input_schema: {type: object}
+            nodes: [{id: a, workflow: official/architect}]
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'goals[0].nodes[0].workflow', code: INVALID_GOAL_TEMPLATE}]}
+
+  - id: goal-dag-cycle
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        goals:
+          - name: g
+            input_schema: {type: object}
+            nodes:
+              - {id: a, workflow: official/implement, depends_on: [b]}
+              - {id: b, workflow: official/implement, depends_on: [a]}
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'goals[0].nodes', code: INVALID_GOAL_TEMPLATE}]}
+
+  - id: role-permission-outside-matrix
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        roles: [{name: r, prompt: prompts/r.md, permissions: [workspace_read, goal_manage]}]
+        workflows:
+          - {name: w, role_class: worker, graph: execute, closing_mode: none, chain: [{node: n, role: r}]}
+      t/.ail/prompts/r.md: 'x'
+    expect: {errors: [{file: t/.ail/plugin.yaml, key: 'workflows[0].chain[0].role', code: PERMISSION_FORBIDDEN}]}
+
+  - id: unbound-harness
+    clients: [pc]
+    main_client: pc
+    bindings: []
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}]
+    expect: {errors_include_code: UNBOUND_HARNESS, errors_key_prefix: 'official'}
+
+  - id: script-role-needs-no-binding
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}, {name: t, kind: plugin}]
+      t/.ail/plugin.yaml: |
+        version: 1
+        roles:
+          - {name: s, executor: script, script: {mode: report_file, argv: [sh, '{plugin}/scripts/s.sh'], timeout_s: 10}, permissions: []}
+      t/.ail/scripts/s.sh: 'exit 0'
+    expect: ok
+
+  - id: intent-override-unknown-template
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}]
+        intents: {implement: official/nope}
+    expect: {errors: [{file: main/.ail/main.yaml, key: intents.implement, code: UNKNOWN_TEMPLATE}]}
+
+  - id: binding-unknown-client
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: claude, client_name: ghost}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}]
+    expect: {errors: [{file: cfg.db, key: 'harness_bindings[tier:default].client_name', code: UNKNOWN_CLIENT}]}
+
+  - id: binding-unknown-harness
+    clients: [pc]
+    main_client: pc
+    bindings: [{scope: tier, key: default, harness: gemini}]
+    files:
+      main/.ail/main.yaml: |
+        version: 1
+        projects: [{name: main, kind: main}]
+    expect: {errors: [{file: cfg.db, key: 'harness_bindings[tier:default].harness', code: UNKNOWN_HARNESS}]}
+
+# 绑定解析（resolve_binding(project, role)）：精确到项目的 project_role > role > 角色的 tier > tier:default；都没有即 UNBOUND_HARNESS。
+binding_cases:
+  - {bindings: [{scope: tier, key: default, harness: claude}], project: app, role: official/implement, expect: {harness: claude}}
+  - {bindings: [{scope: tier, key: default, harness: claude}, {scope: tier, key: strong, harness: codex}], project: app, role: tools/reviewer, role_tier: strong, expect: {harness: codex}}
+  - {bindings: [{scope: tier, key: strong, harness: codex}, {scope: role, key: tools/reviewer, harness: claude}], project: app, role: tools/reviewer, role_tier: strong, expect: {harness: claude}}
+  - {bindings: [{scope: role, key: tools/reviewer, harness: claude}, {scope: project_role, key: 'app:tools/reviewer', harness: codex}], project: app, role: tools/reviewer, expect: {harness: codex}}
+  - {bindings: [], project: app, role: official/implement, expect: {error: UNBOUND_HARNESS}}
+
+# Harness 定义（只在 official/harnesses/ 里，插件不能定义）的契约已移到 spec/contracts/harness/defs.yaml（rc 五家）。

@@ -1,0 +1,43 @@
+[package]
+name = "ail-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ail-git.workspace = true
+ail-harness.workspace = true
+ail-proto.workspace = true
+ail-tools.workspace = true
+anyhow.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+rcgen.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["fs", "process"] }
+tokio-rustls.workspace = true
+tokio-util.workspace = true
+toml.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+base64.workspace = true
+windows-sys.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+portable-pty.workspace = true
+
+[dev-dependencies]
+ail-config.workspace = true
+ail-testkit.workspace = true
+serde_yaml.workspace = true

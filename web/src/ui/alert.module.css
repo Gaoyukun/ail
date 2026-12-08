@@ -1,0 +1,29 @@
+.alert {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--desk-red);
+  border-radius: 6px;
+  background: var(--desk-red-soft);
+  color: var(--desk-ink);
+  overflow-wrap: anywhere;
+}
+
+.code {
+  font-family: ui-monospace, monospace;
+  color: var(--desk-red);
+}
+
+.crash {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+}
+
+.owner {
+  margin: 0;
+  color: var(--desk-ink-soft);
+  font-weight: 600;
+}

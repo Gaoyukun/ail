@@ -1,0 +1,123 @@
+.picker {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.stepTitle {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.choices,
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.choices > .choice {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 18px 7px 14px;
+}
+
+.choice[data-chosen="true"],
+.pill[data-chosen="true"] {
+  border-color: var(--desk-accent);
+  background: var(--desk-accent-soft);
+}
+
+.machineName {
+  font-weight: 600;
+}
+
+.dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--desk-muted);
+}
+
+.dot[data-online="true"] {
+  background: var(--desk-green);
+}
+
+.pills {
+  margin-bottom: 8px;
+}
+
+.pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--desk-font-mono);
+  font-size: 12px;
+}
+
+.path {
+  display: flex;
+  gap: 6px;
+}
+
+.path input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 8px;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-card);
+  color: var(--desk-ink);
+  font: 12px/1.6 var(--desk-font-mono);
+}
+
+.path input:focus {
+  border-color: var(--desk-accent);
+  outline: 3px solid var(--desk-accent-soft);
+  outline-offset: 0;
+}
+
+.folders {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 2px 8px;
+  max-height: 320px;
+  overflow: auto;
+  margin: 8px 0 0;
+  padding: 6px;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius);
+  background: var(--desk-card);
+  list-style: none;
+}
+
+.folders button {
+  width: 100%;
+  overflow: hidden;
+  border-color: transparent;
+  background: transparent;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders button:hover {
+  background: var(--desk-sunken);
+}
+
+.projects {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.muted {
+  color: var(--desk-muted);
+}

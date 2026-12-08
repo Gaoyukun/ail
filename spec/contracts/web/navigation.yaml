@@ -1,0 +1,83 @@
+# 导航目标 ViewTarget、页签身份与 #view= 深链（web/ 的 domain 纯函数，SDK 的 Navigation.openView 与外壳的路由 Store 共用；
+# frontend.md 第 7 节「导航目标与 #view=」）。用例以 contract_web_navigation_ 开头（web/ 的 Vitest，直接调纯函数）。
+#
+# format_cases：目标编成 hash。键名即 ViewTarget 的字段名，view 在前、其余按类型声明顺序，可缺字段缺席即不写，值按 URLSearchParams 编码；
+#   同一目标总是同一串（入参对象里字段的先后不影响结果）。
+# parse_cases：hash 解成目标。target: null 是没有目标（hash 为空，外壳显示桌面的缺省）；error: invalid 是解析失败（不开页签，外壳显示
+#   「无法打开的链接」与 hash 原文，记 navigation.invalid_target）。参数先后不限；重复键、未知键、缺必填、空值、version 不是
+#   不带前导零的正整数都是 invalid。合法的 hash 再编回去等于 canonical（不写 canonical 的即等于 hash 本身）。
+# open_cases：openView 的入参校验（插件是 JS，类型挡不住）：throws: TypeError 是不开页签、不改 hash；否则 hash 是写入的深链。
+# identity_cases：从 a 换到 b 落在哪里（frontend.md 第 7 节「导航目标与 #view=」的落位与身份）。same_tab：落在同一个中栏类页签
+#   （config、telemetry 按同一个整页算）；remount：同类时内容是否整体重挂（主键相同即同一个对象，只更新选中项 workflow_id、
+#   version，不重挂；同类不同对象重挂）；same_sub_tab：会话类里是不是同一个子页签（不同会话各占一个子页签，彼此不重挂）。
+#   report 的类由报告的 kind 定，report_kinds 给出这条用例里各报告的 kind（review 落 R 类、presentation 落 P 类）。
+version: 1
+format_cases:
+  - {id: goal, target: {view: goal, goal_id: g_2-1}, hash: '#view=goal&goal_id=g_2-1'}
+  - {id: goal-with-workflow, target: {view: goal, goal_id: g_2-1, workflow_id: w_3-1}, hash: '#view=goal&goal_id=g_2-1&workflow_id=w_3-1'}
+  - {id: field-order-fixed, target: {workflow_id: w_3-1, view: goal, goal_id: g_2-1}, hash: '#view=goal&goal_id=g_2-1&workflow_id=w_3-1'}
+  - {id: session, target: {view: session, session_id: s_3-1}, hash: '#view=session&session_id=s_3-1'}
+  - {id: report-latest, target: {view: report, report_id: r_1-1}, hash: '#view=report&report_id=r_1-1'}
+  - {id: report-version, target: {view: report, report_id: r_1-1, version: 2}, hash: '#view=report&report_id=r_1-1&version=2'}
+  - {id: job, target: {view: job, job_id: j-1}, hash: '#view=job&job_id=j-1'}
+  - {id: terminal, target: {view: terminal, terminal_id: t-1}, hash: '#view=terminal&terminal_id=t-1'}
+  - {id: config, target: {view: config}, hash: '#view=config'}
+  - {id: journal, target: {view: journal}, hash: '#view=journal'}
+  - {id: telemetry, target: {view: telemetry}, hash: '#view=telemetry'}
+  - {id: plugin-view, target: {view: plugin, plugin_id: amber, view_id: main}, hash: '#view=plugin&plugin_id=amber&view_id=main'}
+  - {id: value-encoded, target: {view: plugin, plugin_id: a.b, view_id: 'x y&z:1'}, hash: '#view=plugin&plugin_id=a.b&view_id=x+y%26z%3A1'}
+parse_cases:
+  - {id: empty, hash: '', target: null}
+  - {id: hash-mark-only, hash: '#', target: null}
+  - {id: session, hash: '#view=session&session_id=s_3-1', target: {view: session, session_id: s_3-1}}
+  - {id: params-any-order, hash: '#workflow_id=w_3-1&view=goal&goal_id=g_2-1', target: {view: goal, goal_id: g_2-1, workflow_id: w_3-1}, canonical: '#view=goal&goal_id=g_2-1&workflow_id=w_3-1'}
+  - {id: decoded, hash: '#view=plugin&plugin_id=a.b&view_id=x+y%26z%3A1', target: {view: plugin, plugin_id: a.b, view_id: 'x y&z:1'}}
+  - {id: report-version, hash: '#view=report&report_id=r_1-1&version=12', target: {view: report, report_id: r_1-1, version: 12}}
+  - {id: telemetry, hash: '#view=telemetry', target: {view: telemetry}}
+  - {id: telemetry-unknown-key, hash: '#view=telemetry&range=1h', error: invalid}
+  - {id: no-view, hash: '#goal_id=g_2-1', error: invalid}
+  - {id: unknown-view, hash: '#view=board', error: invalid}
+  - {id: missing-required, hash: '#view=goal', error: invalid}
+  - {id: missing-plugin-view-id, hash: '#view=plugin&plugin_id=amber', error: invalid}
+  - {id: unknown-key, hash: '#view=config&tab=2', error: invalid}
+  - {id: key-without-value, hash: '#view=config&debug', error: invalid}
+  - {id: duplicate-key, hash: '#view=goal&goal_id=g_2-1&goal_id=g_2-2', error: invalid}
+  - {id: duplicate-view, hash: '#view=config&view=journal', error: invalid}
+  - {id: empty-value, hash: '#view=session&session_id=', error: invalid}
+  - {id: version-zero, hash: '#view=report&report_id=r_1-1&version=0', error: invalid}
+  - {id: version-leading-zero, hash: '#view=report&report_id=r_1-1&version=02', error: invalid}
+  - {id: version-fraction, hash: '#view=report&report_id=r_1-1&version=1.5', error: invalid}
+  - {id: version-negative, hash: '#view=report&report_id=r_1-1&version=-1', error: invalid}
+  - {id: legacy-path-style, hash: '#/goals/g_2-1', error: invalid}
+open_cases:
+  - {id: valid, target: {view: goal, goal_id: g_2-1, workflow_id: w_3-1}, hash: '#view=goal&goal_id=g_2-1&workflow_id=w_3-1'}
+  - {id: not-an-object, target: null, throws: TypeError}
+  - {id: unknown-view, target: {view: board}, throws: TypeError}
+  - {id: missing-required, target: {view: session}, throws: TypeError}
+  - {id: extra-field, target: {view: config, tab: 2}, throws: TypeError}
+  - {id: field-of-other-view, target: {view: session, session_id: s_3-1, goal_id: g_2-1}, throws: TypeError}
+  - {id: empty-id, target: {view: job, job_id: ''}, throws: TypeError}
+  - {id: id-not-string, target: {view: job, job_id: 7}, throws: TypeError}
+  - {id: version-not-integer, target: {view: report, report_id: r_1-1, version: 1.5}, throws: TypeError}
+  - {id: version-zero, target: {view: report, report_id: r_1-1, version: 0}, throws: TypeError}
+  - {id: optional-null-rejected, target: {view: report, report_id: r_1-1, version: null}, throws: TypeError}
+  - {id: telemetry, target: {view: telemetry}, hash: '#view=telemetry'}
+  - {id: telemetry-extra-field, target: {view: telemetry, goal_id: g_2-1}, throws: TypeError}
+identity_cases:
+  - {id: goal-selection-same-item, a: {view: goal, goal_id: g_2-1}, b: {view: goal, goal_id: g_2-1, workflow_id: w_3-1}, same_tab: true, remount: false}
+  - {id: different-goals-same-class-remount, a: {view: goal, goal_id: g_2-1}, b: {view: goal, goal_id: g_2-2}, same_tab: true, remount: true}
+  - {id: journal-in-goal-class, a: {view: journal}, b: {view: goal, goal_id: g_2-1}, same_tab: true, remount: true}
+  - {id: journal-singleton, a: {view: journal}, b: {view: journal}, same_tab: true, remount: false}
+  - {id: session-same-sub-tab, a: {view: session, session_id: s_1}, b: {view: session, session_id: s_1}, same_tab: true, remount: false, same_sub_tab: true}
+  - {id: different-sessions-distinct-sub-tabs, a: {view: session, session_id: s_1}, b: {view: session, session_id: s_2}, same_tab: true, remount: false, same_sub_tab: false}
+  - {id: report-versions-same-item, report_kinds: {r_1-1: review}, a: {view: report, report_id: r_1-1, version: 1}, b: {view: report, report_id: r_1-1}, same_tab: true, remount: false}
+  - {id: different-reviews-same-class-remount, report_kinds: {r_1-1: review, r_1-2: review}, a: {view: report, report_id: r_1-1}, b: {view: report, report_id: r_1-2}, same_tab: true, remount: true}
+  - {id: review-vs-presentation-distinct-class, report_kinds: {r_1-1: review, r_2-1: presentation}, a: {view: report, report_id: r_1-1}, b: {view: report, report_id: r_2-1}, same_tab: false}
+  - {id: different-terminals-same-bash-class, a: {view: terminal, terminal_id: t-1}, b: {view: terminal, terminal_id: t-2}, same_tab: true, remount: true}
+  - {id: different-jobs-same-job-class, a: {view: job, job_id: j-1}, b: {view: job, job_id: j-2}, same_tab: true, remount: true}
+  - {id: config-singleton, a: {view: config}, b: {view: config}, same_tab: true, remount: false}
+  - {id: telemetry-singleton, a: {view: telemetry}, b: {view: telemetry}, same_tab: true, remount: false}
+  - {id: config-vs-telemetry, a: {view: config}, b: {view: telemetry}, same_tab: false}
+  - {id: plugin-same-view, a: {view: plugin, plugin_id: amber, view_id: main}, b: {view: plugin, plugin_id: amber, view_id: main}, same_tab: true, remount: false}
+  - {id: plugin-views-distinct-class, a: {view: plugin, plugin_id: amber, view_id: main}, b: {view: plugin, plugin_id: amber, view_id: stats}, same_tab: false}
+  - {id: same-id-different-view, a: {view: job, job_id: x-1}, b: {view: terminal, terminal_id: x-1}, same_tab: false}

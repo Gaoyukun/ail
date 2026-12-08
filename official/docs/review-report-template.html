@@ -1,0 +1,253 @@
+<!doctype html>
+<!-- Review Report 写法示例：页头一张背景图，Q1 用比例条和 CSS 联动预览，Q2 用脚本联动的路线图，Q3 用答案字段和实时预览。
+     复制后把图和交互换成你自己的内容，用不上的形式整段删掉，不要留下示例的数据。骨架、配色与交互的约定，以及版式和
+     组件怎么选，见 official/docs/review-report.md。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>参数迁移评审</title>
+<link rel="stylesheet" href="/plugins/shell/static/kit/review.css">
+<!-- 浏览器标签图标由评审组件给出，不写 rel="icon"。 -->
+<style>
+  /* 这份报告自己的图示、比例条和联动样式写在这里，按内容改。颜色只用主题变量（/plugins/shell/static/kit/theme.css）：
+     墨色画结构，暖灰是背景和上下文，红色标故障和风险，橙色只跟着用户的选择走，蓝、绿区分其余的系列。 */
+  :root {
+    --fig-ink: var(--desk-ink);
+    --fig-muted: var(--desk-muted);
+    --fig-line: var(--desk-faint);
+    --fig-box: var(--desk-sunken);
+    --fig-context: var(--desk-line-strong);
+    --fig-series: var(--desk-blue);
+    --fig-chosen: var(--desk-accent);
+    --fig-bad: var(--desk-red);
+  }
+
+  /* 内联 SVG 图：宽度随页面，文字和线条用类配色 */
+  .figure { display: block; width: 100%; height: auto; margin: 4px 0 12px; font: 14px var(--review-font); }
+  .figure text { fill: var(--fig-ink); }
+  .figure .muted { fill: var(--fig-muted); font-size: 13px; }
+  .figure .bold { font-weight: 600; }
+  .figure .box { fill: var(--fig-box); stroke: var(--fig-line); }
+  .figure .flow { stroke: var(--fig-muted); stroke-width: 2; fill: none; }
+  .figure .bad { stroke: var(--fig-bad); }
+  .figure text.bad { fill: var(--fig-bad); stroke: none; }
+  .figure .bad-box { fill: var(--desk-red-soft); stroke: var(--fig-bad); }
+  .figure .head { fill: var(--fig-muted); }
+  .figure .head.bad, .figure .dot { fill: var(--fig-bad); stroke: none; }
+  .figure .pulse { fill: var(--fig-bad); transform-box: fill-box; transform-origin: center; animation: pulse 1.6s ease-out infinite; }
+  @keyframes pulse { from { opacity: .8; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
+
+  /* 比例分解条：每段的 flex 写数量，宽度就按比例分 */
+  .breakdown { display: flex; height: 28px; margin: 4px 0 6px; overflow: hidden; border-radius: 6px; }
+  .breakdown > span { min-width: 4px; }
+  .breakdown .direct { background: var(--fig-context); }
+  .breakdown .renamed { background: var(--fig-series); }
+  .breakdown .orphan { background: var(--fig-bad); }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 13px; }
+  .legend li::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; background: var(--c); }
+  .legend b { font-family: var(--review-font-mono); }
+
+  /* 后果预览卡：选中哪个选项显示哪张，未选时显示推荐项的 */
+  .outcome { display: none; margin: 12px 0 0; padding: 10px 14px; border-left: 4px solid var(--fig-chosen); border-radius: 0 8px 8px 0; background: var(--desk-accent-soft); font-size: 14px; animation: appear .25s ease-out; }
+  .outcome p { margin: 4px 0 0; }
+  section[data-chosen~="drop"] .outcome[data-for="drop"],
+  section[data-chosen~="custom"] .outcome[data-for="custom"],
+  section[data-chosen~="split"] .outcome[data-for="split"],
+  section:not([data-chosen]) .outcome[data-for="split"] { display: block; }
+  @keyframes appear { from { opacity: 0; transform: translateY(-4px); } }
+  .cells { display: flex; gap: 4px; }
+  .cells i { width: 18px; height: 18px; border-radius: 3px; background: var(--fig-chosen); }
+  .cells i.gone { background: repeating-linear-gradient(45deg, var(--desk-line-strong) 0 3px, var(--desk-sunken) 3px 6px); }
+
+  /* 路线轨道：轨道长度按工期画，菱形是风险点；脚本按选择高亮一条 */
+  .route { transition: opacity .25s; }
+  .route .rail { stroke: var(--fig-ink); stroke-width: 4; stroke-linecap: round; }
+  .route .stop { fill: var(--desk-card); stroke: var(--fig-ink); stroke-width: 3; }
+  .route .risk { fill: var(--desk-red-soft); stroke: var(--fig-bad); stroke-width: 2.5; }
+  .route text.risk-note { fill: var(--fig-bad); font-size: 13px; }
+  .route.is-faded { opacity: .25; }
+  .route.is-chosen .rail { stroke: var(--fig-chosen); stroke-width: 6; }
+  .route.is-chosen .stop { stroke: var(--fig-chosen); }
+
+  /* 答案字段：输入时实时显示后果；没填时显示示例，颜色变浅 */
+  .field { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .field input { width: 14em; font-family: var(--review-font-mono); font-weight: 400; }
+  .names { margin: 10px 0 0; padding: 0; list-style: none; font: 14px/1.8 var(--review-font-mono); }
+  .names.is-example { color: var(--review-muted); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .figure .pulse { animation: none; opacity: 0; }
+    .outcome { animation: none; }
+    .route { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main class="review">
+  <header class="review-head">
+    <h1>旧平台参数迁移：剩下三件事</h1>
+    <p class="review-ask">6297 项参数里，6285 项已经能自动迁过去。要你定三件事：没有对应的 12 项怎么处理、分几批上线、自定义参数的前缀。定下后我生成迁移脚本并按批上线。</p>
+    <svg class="figure" viewBox="0 0 760 170" role="img" aria-label="旧平台 6297 项参数经名字映射表转到新平台，6285 项落地，12 项没有对应">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="head" d="M0 0 10 5 0 10z"/>
+        </marker>
+        <marker id="arrow-bad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path class="head bad" d="M0 0 10 5 0 10z"/>
+        </marker>
+      </defs>
+      <rect class="box" x="10" y="20" width="180" height="70" rx="10"/>
+      <text class="bold" x="100" y="50" text-anchor="middle">旧平台</text>
+      <text class="muted" x="100" y="72" text-anchor="middle">6297 项参数</text>
+      <path class="flow" d="M190 55H282" marker-end="url(#arrow)"/>
+      <rect class="box" x="290" y="20" width="180" height="70" rx="10"/>
+      <text class="bold" x="380" y="50" text-anchor="middle">转换</text>
+      <text class="muted" x="380" y="72" text-anchor="middle">按名字映射表</text>
+      <path class="flow" d="M470 55H562" marker-end="url(#arrow)"/>
+      <text class="muted" x="516" y="44" text-anchor="middle">6285 项</text>
+      <rect class="box" x="570" y="20" width="180" height="70" rx="10"/>
+      <text class="bold" x="660" y="50" text-anchor="middle">新平台</text>
+      <text class="muted" x="660" y="72" text-anchor="middle">6132 直接对应 + 153 改名</text>
+      <path class="flow bad" d="M380 90V122" stroke-dasharray="5 4" marker-end="url(#arrow-bad)"/>
+      <rect class="bad-box" x="270" y="128" width="220" height="34" rx="17"/>
+      <circle class="pulse" cx="292" cy="145" r="5"/>
+      <circle class="dot" cx="292" cy="145" r="5"/>
+      <text class="bad" x="306" y="150">12 项没有对应：Q1 要你定</text>
+    </svg>
+  </header>
+
+  <section class="question" data-id="orphans">
+    <h2>12 项没有对应的参数怎么处理？</h2>
+    <div class="breakdown" role="img" aria-label="6132 直接对应，153 改名映射，12 没有对应">
+      <span class="direct" style="flex: 6132"></span><span class="renamed" style="flex: 153"></span><span class="orphan" style="flex: 12"></span>
+    </div>
+    <ul class="legend">
+      <li style="--c: var(--fig-context)">直接对应 <b>6132</b> · 97.4%</li>
+      <li style="--c: var(--fig-series)">改名映射 <b>153</b> · 2.4%</li>
+      <li style="--c: var(--fig-bad)">没有对应 <b>12</b> · 0.2%</li>
+    </ul>
+    <p>这 12 项新平台都没有同名或同义的参数，近一年只有 2 项改过值，例如 <code>LEGACY_CRC_SEED</code>。</p>
+    <details>
+      <summary>全部 12 项没有对应的参数</summary>
+      <table>
+        <tr><th>旧参数</th><th>作用</th><th>近一年改过</th></tr>
+        <tr><td><code>LEGACY_CRC_SEED</code></td><td>旧通信帧的 CRC 种子</td><td>改过 2 次</td></tr>
+        <tr><td><code>WDG_TIMEOUT_MS</code></td><td>看门狗超时</td><td>改过 1 次</td></tr>
+        <tr><td><code>DBG_TRACE_LVL</code></td><td>调试日志级别</td><td>否</td></tr>
+        <tr><td><code>BOOT_BANNER</code></td><td>启动横幅文字</td><td>否</td></tr>
+        <tr><td><code>OLD_BUS_RATE</code></td><td>旧总线波特率</td><td>否</td></tr>
+        <tr><td><code>TEST_HOOK_EN</code></td><td>产线测试钩子</td><td>否</td></tr>
+        <tr><td><code>LCD_CONTRAST</code></td><td>已拆除屏幕的对比度</td><td>否</td></tr>
+        <tr><td><code>FLASH_WEAR_CNT</code></td><td>闪存磨损计数阈值</td><td>否</td></tr>
+        <tr><td><code>SIM_MODE</code></td><td>仿真模式开关</td><td>否</td></tr>
+        <tr><td><code>CAL_VERSION_STR</code></td><td>标定版本字符串</td><td>否</td></tr>
+        <tr><td><code>RESERVED_07</code></td><td>预留</td><td>否</td></tr>
+        <tr><td><code>RESERVED_08</code></td><td>预留</td><td>否</td></tr>
+      </table>
+    </details>
+    <div class="outcome" data-for="drop">
+      <b>选「全部丢弃」</b>
+      <div class="cells"><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i></div>
+      <p>12 项都不迁。改过的 2 项上线后要逐个确认没有下游在读。约 0.5 天。</p>
+    </div>
+    <div class="outcome" data-for="custom">
+      <b>选「全部迁成自定义参数」</b>
+      <div class="cells"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+      <p>新平台多 12 个自定义参数，其中 10 个多半没人用，以后每次升级都要核对。约 1.5 天。</p>
+    </div>
+    <div class="outcome" data-for="split">
+      <b>选「分开处理」</b>
+      <div class="cells"><i></i><i></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i></div>
+      <p>改过的 2 项迁成自定义参数，其余 10 项丢弃，丢弃清单留档可恢复。约 1 天。</p>
+    </div>
+    <div class="choices">
+      <label data-value="drop">全部丢弃<small>最省事；改过的 2 项若还有人在读，上线后才会发现</small></label>
+      <label data-value="custom">全部迁成自定义参数<small>不丢任何东西；多出 10 个没人用的参数要长期维护</small></label>
+      <label data-value="split" data-recommended>分开处理<small>按近一年有没有改过来分，兼顾安全和维护量</small></label>
+    </div>
+  </section>
+
+  <section class="question" data-id="rollout">
+    <h2>分几批上线？</h2>
+    <svg class="figure" id="routes" viewBox="0 0 760 210" role="img" aria-label="三条上线路线：一次全量 1 天，两批 3 天，按车型三批 5 天">
+      <text class="muted" x="150" y="16">0 天</text>
+      <text class="muted" x="710" y="16" text-anchor="end">5 天</text>
+      <g class="route" data-route="one">
+        <text class="bold" x="0" y="58">一次全量</text>
+        <text class="muted" x="0" y="76">1 天</text>
+        <path class="rail" d="M150 60H262"/>
+        <circle class="stop" cx="150" cy="60" r="7"/>
+        <rect class="risk" x="196" y="50" width="20" height="20" transform="rotate(45 206 60)"/>
+        <circle class="stop" cx="262" cy="60" r="7"/>
+        <text class="risk-note" x="230" y="40">回退要整库恢复</text>
+      </g>
+      <g class="route" data-route="two">
+        <text class="bold" x="0" y="118">两批</text>
+        <text class="muted" x="0" y="136">3 天</text>
+        <path class="rail" d="M150 120H486"/>
+        <circle class="stop" cx="150" cy="120" r="7"/>
+        <circle class="stop" cx="262" cy="120" r="7"/>
+        <rect class="risk" x="364" y="110" width="20" height="20" transform="rotate(45 374 120)"/>
+        <circle class="stop" cx="486" cy="120" r="7"/>
+        <text class="muted" x="160" y="146">6132 项</text>
+        <text class="muted" x="272" y="146">观察 1 天</text>
+        <text class="risk-note" x="392" y="104">其余 165 项</text>
+      </g>
+      <g class="route" data-route="three">
+        <text class="bold" x="0" y="178">按车型三批</text>
+        <text class="muted" x="0" y="196">5 天</text>
+        <path class="rail" d="M150 180H710"/>
+        <circle class="stop" cx="150" cy="180" r="7"/>
+        <circle class="stop" cx="337" cy="180" r="7"/>
+        <circle class="stop" cx="523" cy="180" r="7"/>
+        <rect class="risk" x="606" y="170" width="20" height="20" transform="rotate(45 616 180)"/>
+        <circle class="stop" cx="710" cy="180" r="7"/>
+        <text class="muted" x="160" y="206">车型 A</text>
+        <text class="muted" x="347" y="206">车型 B</text>
+        <text class="muted" x="533" y="206">车型 C</text>
+        <text class="risk-note" x="704" y="164" text-anchor="end">冻结 5 天，旧平台改动要两边同步</text>
+      </g>
+    </svg>
+    <p>轨道长度按工期画，菱形是最容易出事的一步。</p>
+    <div class="choices">
+      <label data-value="one">一次全量<small>1 天；出问题只能整库回退</small></label>
+      <label data-value="two" data-recommended>两批<small>3 天；先上直接对应的 6132 项，观察一天再上其余 165 项</small></label>
+      <label data-value="three">按车型三批<small>5 天；风险最分散，但冻结期间旧平台的改动要两边同步</small></label>
+    </div>
+  </section>
+
+  <section class="question" data-id="prefix">
+    <h2>迁成自定义参数的那几项，名字用什么前缀？</h2>
+    <p>新平台要求自定义参数带统一前缀。Q1 选「全部丢弃」时不用答。</p>
+    <label class="field">前缀 <input data-answer="前缀" placeholder="例如 x_legacy_" spellcheck="false" autocomplete="off"></label>
+    <ul class="names" id="names" aria-live="polite"></ul>
+  </section>
+</main>
+<script src="/plugins/shell/static/sdk.js"></script>
+<script src="/plugins/shell/static/kit/review.js"></script>
+<script>
+  // 脚本联动：组件在载入时和每次选择变化时派发 choicechange，这里高亮选中的路线，其余变淡；未选时都正常显示。
+  document.querySelector('section[data-id="rollout"]').addEventListener("choicechange", (event) => {
+    const [chosen] = event.detail.values;
+    for (const route of document.querySelectorAll("#routes .route")) {
+      route.classList.toggle("is-chosen", route.dataset.route === chosen);
+      route.classList.toggle("is-faded", chosen !== undefined && route.dataset.route !== chosen);
+    }
+  });
+
+  // 答案字段：带 data-answer 的输入框进答复；这里随输入预览迁移后的名字。组件恢复草稿时派发 change，预览跟着更新。
+  const prefix = document.querySelector('[data-answer="前缀"]');
+  const names = document.getElementById("names");
+  function previewNames() {
+    const typed = prefix.value.trim();
+    names.replaceChildren(...["crc_seed", "wdg_timeout_ms"].map((name) =>
+      Object.assign(document.createElement("li"), { textContent: (typed || "x_legacy_") + name })));
+    names.classList.toggle("is-example", !typed);
+  }
+  prefix.addEventListener("input", previewNames);
+  prefix.addEventListener("change", previewNames);
+  previewNames();
+</script>
+</body>
+</html>

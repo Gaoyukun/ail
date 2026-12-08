@@ -1,0 +1,162 @@
+# AcpAdapter 行为契约。测试以 contract_harness_acp_ 开头，对 ail-testkit 的模拟 ACP 代理程序 mock-acp-agent 执行：
+# 代理按场景文件（经环境变量 MOCK_ACP_SCENARIO 传入）回放 initialize 能力、configOptions、流式通知、用量、权限请求与错误，
+# 并把收到的每条 JSON-RPC 记到线日志供断言。Harness 定义（AcpHarnessDef）全部来自用例数据，适配器零按名字分支。
+# def 未写的字段取：reject_option_id_preference [reject_once, reject]、reject_permission_may_cancel_turn false、
+# resume_method resume_session、usage_cost_mode none、reasoning_tokens_exposed true、cancel_grace_ms 15000、
+# default_mode 无、session_files []、git_init_cwd false、media_read_tool 无、prompt_error_resume 无。
+# 模拟代理与场景格式由旧仓 crates/daemon/tests/fixtures/agent/ 迁入（architecture.md 第 11 节）；<draft> 指本会话的草稿目录，<ail> 指 ail 可执行文件。
+version: 1
+cases:
+  - id: open-no-elicitation-capability
+    expect: {wire: {initialize.params.clientCapabilities.elicitation: absent}}
+
+  - id: open-config-order-and-readback
+    request: {config: {mode: plan, model: m2, thinking: high}}
+    agent: {config_options: [{id: mode, category: mode, values: [default, plan]}, {id: model, category: model, values: [m1, m2]}, {id: effort, category: thought_level, values: [low, high]}]}
+    expect:
+      wire_order: ['session/set_config_option mode=plan', 'session/set_config_option model=m2', 'session/set_config_option effort=high']
+      current_config: {mode: plan, model: m2, thinking: high}
+  - id: open-unspecified-knob-sends-nothing
+    request: {config: {model: m2}}
+    expect: {wire_count: {session/set_config_option: 1}}
+  - id: open-config-by-fallback-id
+    def: {config_ids: {thinking: reasoning_effort}}
+    request: {config: {thinking: high}}
+    agent: {config_options: [{id: reasoning_effort, category: other, values: [low, high]}]}
+    expect: {wire_order: ['session/set_config_option reasoning_effort=high']}
+  - id: open-invalid-config-value
+    request: {config: {model: nope}}
+    agent: {config_options: [{id: model, category: model, values: [m1, m2]}]}
+    expect: {error: INVALID_CONFIG_VALUE, wire_count: {session/set_config_option: 0}}
+  - id: open-config-knob-unavailable
+    request: {config: {thinking: high}}
+    agent: {config_options: [{id: model, category: model, values: [m1]}]}
+    expect: {error: CONFIG_KNOB_UNAVAILABLE}
+  - id: open-remote-rejects-value
+    request: {config: {model: m2}}
+    agent: {config_options: [{id: model, category: model, values: [m1, m2]}], set_config_error: {code: -32602, message: Invalid params}}
+    expect: {error: INVALID_CONFIG_VALUE}
+  - id: boot-failed
+    agent: {exit_before_initialize: 1}
+    expect: {error: BOOT_FAILED}
+
+  - id: turn-streams-and-ttft
+    agent: {turn: [{after_ms: 50, agent_thought_chunk: hmm}, {after_ms: 80, agent_message_chunk: hello}, {after_ms: 90, end: end_turn}]}
+    expect: {events_in_order: [ThoughtDelta, TextDelta], ttft_ms_at_least: 80, stop: end_turn, raw_contains: hello}
+  - id: turn-already-active
+    agent: {turn: [{after_ms: 500, end: end_turn}]}
+    action: {second_run_turn_after_ms: 50}
+    expect: {second_error: TURN_ALREADY_ACTIVE, first_stop: end_turn}
+  - id: usage-cumulative-cost-diff
+    def: {usage_cost_mode: cumulative_session_usd, reasoning_tokens_exposed: false}
+    agent:
+      turns:
+        - {usage: {inputTokens: 4633, outputTokens: 85, cachedReadTokens: 0, cachedWriteTokens: 28841, totalTokens: 33559}, cost_usd: 0.12548}
+        - {usage: {inputTokens: 76, outputTokens: 17, cachedReadTokens: 28841, cachedWriteTokens: 5743, totalTokens: 34677}, cost_usd: 0.280347}
+    expect:
+      turn_usage:
+        - {input_tokens: 4633, output_tokens: 85, cache_read_tokens: 0, cache_write_tokens: 28841, reasoning_tokens: null, cost_microusd: 125480}
+        - {input_tokens: 76, output_tokens: 17, cache_read_tokens: 28841, cache_write_tokens: 5743, reasoning_tokens: null, cost_microusd: 154867}
+  - id: usage-cost-resets-after-cold-start
+    def: {usage_cost_mode: cumulative_session_usd}
+    agent: {turns: [{cost_usd: 0.12548}], restart_then_turns: [{cost_usd: 0.026178}]}
+    expect: {cost_microusd_after_restart: 26178}
+  - id: usage-thought-tokens
+    agent: {turns: [{usage: {inputTokens: 240, outputTokens: 360, cachedReadTokens: 48128, cachedWriteTokens: 0, thoughtTokens: 268, totalTokens: 48728}}]}
+    expect: {turn_usage: [{reasoning_tokens: 268, output_tokens: 360, cost_microusd: null}]}
+  - id: usage-cancelled-turn-is-null
+    agent: {turn: [{after_ms: 50, agent_message_chunk: a}, {on_cancel: {end: cancelled, usage: {inputTokens: 0, outputTokens: 0, totalTokens: 0}}}]}
+    action: {cancel_after_ms: 60}
+    expect: {stop: cancelled, usage: null}
+
+  - id: permission-reject-by-preference
+    agent: {turn: [{request_permission: {options: [{optionId: allow-once, kind: allow_once}, {optionId: allow-with-updates, kind: allow_always}, {optionId: reject, kind: reject_once}]}}, {end: end_turn}]}
+    expect: {wire: {request_permission.response.outcome.optionId: reject}, events_contain: PermissionHandled, stop: end_turn}
+  - id: permission-reject-cancels-turn
+    def: {reject_permission_may_cancel_turn: true}
+    agent: {turn: [{request_permission: {options: [{optionId: allow_once, kind: allow_once}, {optionId: cancel, kind: reject_once}]}}, {end: cancelled}]}
+    expect: {stop: permission_rejected}
+  - id: elicitation-declined
+    agent: {turn: [{elicitation_create: {message: pick one}}, {end: end_turn}]}
+    expect: {wire: {elicitation_create.response.action: decline}, events_contain: ElicitationRejected, stop: end_turn}
+
+  - id: cancel-graceful
+    agent: {turn: [{after_ms: 50, agent_message_chunk: a}, {on_cancel: {end: cancelled}}]}
+    action: {cancel_after_ms: 60}
+    expect: {wire_contains: session/cancel, stop: cancelled, process_alive_after: true}
+  - id: cancel-grace-expired-closes
+    def: {cancel_grace_ms: 200}
+    agent: {turn: [{after_ms: 50, agent_message_chunk: a}, {on_cancel: ignore}]}
+    action: {cancel_after_ms: 60}
+    expect: {turn_failed: cancel_grace_expired, process_alive_after: false, finished_within_ms: 3000}
+
+  - id: resume-preferred-and-config-reapplied
+    request: {resume: ext-1, config: {mode: plan, thinking: high}}
+    agent: {capabilities: {session.resume: true, loadSession: true}, config_options: [{id: mode, category: mode, values: [default, plan]}, {id: effort, category: thought_level, values: [low, high]}]}
+    expect: {wire_contains: session/resume, wire_absent: session/load, wire_order_after_resume: ['session/set_config_option mode=plan', 'session/set_config_option effort=high']}
+  - id: load-fallback-replay-excluded
+    request: {resume: ext-1}
+    agent: {capabilities: {loadSession: true}, load_replays: [{user_message_chunk: old}, {agent_message_chunk: old-answer}], turn: [{agent_message_chunk: new}, {end: end_turn}]}
+    expect: {wire_contains: session/load, events_contain: HistoryReplay, raw_not_contains: old-answer, raw_contains: new}
+  - id: resume-unsupported
+    request: {resume: ext-1}
+    agent: {capabilities: {}}
+    expect: {error: RESUME_UNSUPPORTED}
+
+  - id: protocol-error-mapped
+    agent: {turn: [{error: {code: -32603, message: internal}}]}
+    expect: {error: PROTOCOL_ERROR, code: -32603}
+  - id: agent-crash-mid-turn
+    agent: {turn: [{after_ms: 50, agent_message_chunk: a}, {after_ms: 60, exit: 3, stderr: dying}]}
+    expect: {turn_failed: process_exited, exit_code: 3, output_tail_ends_with: dying}
+  - id: close-kills-tree-then-session-closed
+    agent: {spawn_children: 2}
+    action: {close: true, then_run_turn: true}
+    expect: {close: {surviving_pids: []}, process_alive_after: false, then_error: SESSION_CLOSED}
+  - id: close-failed-keeps-alive
+    process_tree: fault_survivor
+    action: {close: true}
+    expect: {error: CLOSE_FAILED, surviving_pids_non_empty: true, process_alive_after: true}
+
+  - id: prep-session-files-and-placeholder
+    def: {args: [--patch, '{{SESSION_CWD}}/p.yml'], session_files: [{path: p.yml, content: 'cwd={{SESSION_CWD}}'}, {path: .agents/hooks.json, content: '{}'}]}
+    expect: {files_before_spawn: {p.yml: 'cwd=<draft>', .agents/hooks.json: '{}'}, argv_contains: ['<draft>/p.yml'], files_written_outside_draft: 0}
+  - id: prep-git-init
+    def: {git_init_cwd: true}
+    expect: {draft_is_git_repo_before_spawn: true}
+  - id: default-mode-set-first
+    def: {default_mode: bypass}
+    request: {config: {model: m2}}
+    agent: {config_options: [{id: mode, category: mode, values: [default, bypass]}, {id: model, category: model, values: [m1, m2]}]}
+    expect: {wire_order: ['session/set_config_option mode=bypass', 'session/set_config_option model=m2'], current_config: {mode: bypass, model: m2}}
+  - id: default-mode-overridden-by-request
+    def: {default_mode: bypass}
+    request: {config: {mode: default}}
+    agent: {config_options: [{id: mode, category: mode, values: [default, bypass]}]}
+    expect: {wire_order: ['session/set_config_option mode=default'], current_config: {mode: default}}
+  - id: spawn-env-and-mcp-entry
+    def: {env: {X: '1'}, media_read_tool: read_file}
+    expect:
+      spawn_env_contains: {X: '1', AIL_ALLOW_READ_TOOL: read_file, AIL_ALLOW_READ_DIR: '<draft>'}
+      spawn_path_first_entry: '<ail 所在目录>'
+      ail_set_env_names_exclude_substrings: [KEY, PASSWORD, SECRET, TOKEN]
+      wire: {'session/new.params.mcpServers[0].command': '<ail>', 'session/new.params.mcpServers[0].args': [], 'session/new.params.mcpServers[0].env_names': [AIL_MCP_ENDPOINT, AIL_SESSION_AUTH]}
+  - id: prompt-error-resume-once
+    def: {prompt_error_resume: {code: -32021, error_data: {retryable: true}, message: 继续}}
+    agent: {turn: [{error: {code: -32021, message: busy, data: {retryable: true, extra: x}}}], next_prompt: [{agent_message_chunk: ok}, {end: end_turn}]}
+    expect: {wire_count: {session/prompt: 2}, second_prompt_text: 继续, stop: end_turn, raw_contains: ok, resumes: 1}
+  - id: prompt-error-resume-without-progress-fails
+    def: {prompt_error_resume: {code: -32021, error_data: {retryable: true}, message: 继续}}
+    agent: {turn: [{error: {code: -32021, data: {retryable: true}}}], next_prompt: [{error: {code: -32021, data: {retryable: true}}}]}
+    expect: {error: PROTOCOL_ERROR, code: -32021, wire_count: {session/prompt: 2}, resumes: 1}
+  - id: prompt-error-resume-again-after-progress
+    def: {prompt_error_resume: {code: -32021, error_data: {retryable: true}, message: 继续}}
+    agent: {turn: [{error: {code: -32021, data: {retryable: true}}}], next_prompt: [{agent_message_chunk: a}, {error: {code: -32021, data: {retryable: true}}}], third_prompt: [{end: end_turn}]}
+    expect: {wire_count: {session/prompt: 3}, stop: end_turn, resumes: 2}
+  - id: prompt-error-not-matching
+    def: {prompt_error_resume: {code: -32021, error_data: {retryable: true}, message: 继续}}
+    agent: {turn: [{error: {code: -32021, data: {retryable: false}}}]}
+    expect: {error: PROTOCOL_ERROR, wire_count: {session/prompt: 1}}
+
+# 录播回放（contract_harness_acp_replay_）：真实录制（迁入 crates/ail-testkit 的 acp 录播与 expectations.json）逐条经 AcpAdapter 回放，
+# 断言与录制时记下的期望一致。antigravity、dsh 用旧仓迁入的录播；claude、codex 按 deploy.md 锁定的适配器版本重录；devin 新录一份；pi 的不迁。

@@ -1,0 +1,77 @@
+.launch {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.kinds {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-sunken);
+}
+
+.kinds > button {
+  padding: 1px 10px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--desk-muted);
+}
+
+.kinds > button[aria-pressed="true"] {
+  background: var(--desk-accent-soft);
+  color: var(--desk-accent-ink);
+  font-weight: 600;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  font-size: 0.8125rem;
+}
+
+.field input[type="text"],
+.field select,
+.field textarea {
+  padding: 0.25rem 0.375rem;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-xs);
+  background: var(--desk-card);
+  color: var(--desk-ink);
+  font: inherit;
+}
+
+.inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  margin: 0;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius-xs);
+}
+
+.muted {
+  color: var(--desk-muted);
+  font-size: 0.8125rem;
+}
+
+.fieldError {
+  color: var(--desk-red);
+  font-size: 0.75rem;
+}
+
+.unsupported {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--desk-red);
+  border-radius: var(--desk-radius-xs);
+  background: var(--desk-red-soft);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}

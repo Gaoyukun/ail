@@ -1,0 +1,401 @@
+@import url("./theme.css");
+
+:root {
+  --review-bg: var(--desk-paper);
+  --review-card: var(--desk-card);
+  --review-fg: var(--desk-ink);
+  --review-muted: var(--desk-muted);
+  --review-accent: var(--desk-accent);
+  --review-accent-ink: var(--desk-accent-ink);
+  --review-accent-soft: var(--desk-accent-soft);
+  --review-line: var(--desk-line);
+  --review-ok: var(--desk-green-ink);
+  --review-danger: var(--desk-red);
+  --review-font: var(--desk-font);
+  --review-font-display: var(--desk-font-display);
+  --review-font-mono: var(--desk-font-mono);
+  color-scheme: var(--desk-color-scheme);
+}
+
+body {
+  margin: 0;
+  padding-bottom: 40px;
+  background: var(--review-bg);
+  color: var(--review-fg);
+  font: 15px/1.7 var(--review-font);
+}
+
+main.review {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 920px;
+  box-sizing: border-box;
+  margin: 0 auto;
+  padding: 40px 24px 8px;
+}
+
+.review-head h1 {
+  margin: 0 0 10px;
+  font: 500 30px/1.3 var(--review-font-display);
+}
+
+.review-ask {
+  margin: 0;
+  color: var(--desk-ink-soft);
+  font-size: 16px;
+}
+
+section.question {
+  padding: 22px 26px;
+  border: 1px solid var(--review-line);
+  border-radius: var(--desk-radius-lg);
+  background: var(--review-card);
+}
+
+section.question > h2 {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 14px;
+  font: 500 20px/1.45 var(--review-font-display);
+}
+
+.review-number {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--desk-radius-sm);
+  background: var(--desk-sunken);
+  color: var(--desk-ink-soft);
+  font: 600 12px/1.4 var(--review-font-mono);
+}
+
+:where(section.question) p {
+  margin: 0 0 10px;
+}
+
+:where(section.question) table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+:where(section.question) :is(th, td) {
+  padding: 6px 10px;
+  border: 1px solid var(--review-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+:where(section.question) th {
+  background: var(--desk-sunken);
+  font-weight: 600;
+}
+
+:where(section.question) :is(code, pre) {
+  font-family: var(--review-font-mono);
+  font-size: 13px;
+}
+
+:where(section.question) pre {
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-sunken);
+}
+
+:where(section.question) :is(img, svg, canvas, video) {
+  max-width: 100%;
+}
+
+:where(section.question) details {
+  margin: 12px 0;
+  padding: 8px 14px;
+  border: 1px solid var(--review-line);
+  border-radius: var(--desk-radius);
+}
+
+:where(section.question) summary {
+  color: var(--review-accent-ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+:where(section.question) details[open] > summary {
+  margin-bottom: 8px;
+}
+
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.choices > label {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: start;
+  column-gap: 10px;
+  padding: 11px 14px;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius);
+  background: var(--review-card);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.choices > label:hover {
+  border-color: var(--desk-faint);
+}
+
+.choices > label:has(input:checked) {
+  border-color: var(--review-accent);
+  background: var(--review-accent-soft);
+}
+
+.choices > label:has(input:disabled) {
+  cursor: default;
+}
+
+.choices input {
+  margin: 5px 0 0;
+  accent-color: var(--review-accent-ink);
+}
+
+.review-choice-text small {
+  display: block;
+  margin-top: 2px;
+  color: var(--review-muted);
+  font-size: 13px;
+}
+
+.review-recommended {
+  padding: 0 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--desk-radius-pill);
+  color: var(--review-ok);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.review-note,
+.review-comment {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-md);
+  background: var(--review-card);
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.review-note {
+  margin-top: 12px;
+}
+
+.review-note:focus,
+.review-comment:focus {
+  outline: 3px solid var(--review-accent-soft);
+  outline-offset: 0;
+  border-color: var(--review-accent);
+}
+
+:where(section.question) :is(input:not([type="checkbox"], [type="range"], [type="color"]), select, textarea)[data-answer] {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-md);
+  background: var(--review-card);
+  color: inherit;
+  font: inherit;
+}
+
+:where(section.question) :is(input, select, textarea)[data-answer]:focus {
+  outline: 3px solid var(--review-accent-soft);
+  outline-offset: 0;
+  border-color: var(--review-accent);
+}
+
+:where(section.question) input:is([type="checkbox"], [type="range"])[data-answer] {
+  accent-color: var(--review-accent-ink);
+}
+
+.review-composer {
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: end;
+  gap: 6px 14px;
+  padding: 12px max(24px, calc((100% - 872px) / 2));
+  border-top: 1px solid var(--review-line);
+  background: var(--review-card);
+  box-shadow: var(--desk-shadow-bar);
+}
+
+.review-progress {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: var(--review-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.3s ease;
+  pointer-events: none;
+}
+
+.review-comment {
+  align-self: stretch;
+  min-height: 46px;
+  max-height: 30vh;
+}
+
+.review-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-self: end;
+}
+
+.review-submit,
+.review-skip {
+  padding: 8px 22px;
+  border: 1px solid transparent;
+  border-radius: var(--desk-radius-md);
+  background: var(--review-accent-ink);
+  color: var(--desk-on-accent);
+  font: 600 15px/1.4 var(--review-font);
+  cursor: pointer;
+}
+
+.review-submit:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.review-skip {
+  border: 1px solid var(--desk-line-strong);
+  background: var(--review-card);
+  color: var(--review-fg);
+}
+
+.review-skip:hover:not(:disabled) {
+  background: var(--review-bg);
+}
+
+.review-submit:disabled,
+.review-skip:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.review-status {
+  grid-column: 1 / -1;
+  color: var(--review-muted);
+  font-size: 13px;
+}
+
+.review-status:empty {
+  display: none;
+}
+
+.review-status[data-kind="error"] {
+  color: var(--review-danger);
+}
+
+.review-status[data-kind="done"] {
+  color: var(--review-ok);
+}
+
+.kit-error {
+  position: fixed;
+  z-index: 10;
+  inset: 16px 16px auto;
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--desk-red);
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-red-soft);
+  color: var(--desk-red);
+  font: 14px/1.5 var(--review-font-mono);
+  white-space: pre-wrap;
+}
+
+.kit-warning {
+  max-width: 872px;
+  box-sizing: border-box;
+  margin: 16px auto 0;
+  padding: 10px 16px;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-md);
+  background: var(--review-card);
+  color: var(--desk-ink-soft);
+  font-size: 14px;
+}
+
+.review-banner {
+  position: fixed;
+  z-index: 5;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 12px max(24px, calc((100% - 872px) / 2));
+  border-top: 1px solid var(--review-line);
+  background: var(--desk-sunken);
+  color: var(--desk-ink-soft);
+  font-size: 14px;
+}
+
+.review-banner[data-state="answered"],
+.review-banner[data-state="skipped"] {
+  color: var(--review-ok);
+}
+
+@media (max-width: 640px) {
+  main.review {
+    padding: 24px 14px 8px;
+  }
+
+  section.question {
+    padding: 16px;
+  }
+
+  .review-composer {
+    grid-template-columns: 1fr;
+    padding: 10px 14px;
+  }
+
+  .review-buttons {
+    flex-direction: row;
+    justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choices > label,
+  .review-progress {
+    transition: none;
+  }
+}
+
+@media print {
+  body {
+    padding-bottom: 0;
+    background: none;
+  }
+
+  .review-composer,
+  .review-banner {
+    display: none;
+  }
+}

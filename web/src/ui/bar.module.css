@@ -1,0 +1,32 @@
+.goalSwitch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-sunken);
+}
+
+.goalSwitch > button {
+  padding: 2px 8px;
+  border: 0;
+  border-radius: var(--desk-radius-sm);
+  background: transparent;
+  color: var(--desk-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.goalSwitch > button:hover:not(:disabled) {
+  background: var(--desk-card);
+  color: var(--desk-ink);
+}
+
+.goalSwitch > button[aria-pressed="true"] {
+  background: var(--desk-accent-soft);
+  color: var(--desk-accent-ink);
+  font-weight: 600;
+}

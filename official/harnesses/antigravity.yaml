@@ -1,0 +1,36 @@
+version: 1
+program: agy
+args: [acp, --stdio, --dangerously-skip-permissions]
+env:
+  AGY_CLI_AUTO_COMPACT_OVERRIDE: '400000'
+  AIL_ALLOW_MCP_SERVER: ail
+  AIL_ALLOW_TOOLS: search_web,read_url_content
+git_init_cwd: true
+media_read_tool: read_file
+prep:
+  - step: forbid_json_mcp_server
+    note: '只读检查用户全局 Antigravity MCP 配置不含同名 ail server，防止与 ACP 注入冲突'
+    server: ail
+    files:
+      - ~/.gemini/config/mcp_config.json
+      - ~/.gemini/antigravity/mcp_config.json
+    plugin_dir: ~/.gemini/config/plugins
+    plugin_file: mcp_config.json
+session_files:
+  - path: .agents/hooks.json
+    content: |-
+      {
+        "hooks": {
+          "PreToolUse": [
+            {
+              "matcher": ".*",
+              "hooks": [
+                {
+                  "type": "command",
+                  "command": "ail hook-deny"
+                }
+              ]
+            }
+          ]
+        }
+      }

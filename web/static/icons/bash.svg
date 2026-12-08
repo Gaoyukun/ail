@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <defs>
+    <clipPath id="tile">
+      <rect x="0" y="0" width="32" height="32" rx="7" ry="7"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="0" y="0" width="32" height="32" fill="#141413"/>
+    <rect x="0" y="26" width="32" height="6" fill="#B4552F"/>
+    <path fill="none" stroke="#FAF9F5" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" d="M 7.5 9 L 13.5 14 L 7.5 19"/>
+    <path fill="none" stroke="#B4552F" stroke-width="3.6" stroke-linecap="round" d="M 17.5 19 H 24.5"/>
+  </g>
+</svg>

@@ -1,0 +1,11 @@
+pub(crate) mod clients;
+pub(crate) mod config;
+pub(crate) mod harness;
+pub(crate) mod link;
+pub(crate) mod orchestration;
+pub(crate) mod reports;
+pub(crate) mod sessions;
+pub(crate) mod telemetry;
+pub(crate) mod tools;
+pub(crate) mod web;
+pub(crate) mod worktree;

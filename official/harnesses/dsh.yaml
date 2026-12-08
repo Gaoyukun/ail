@@ -1,0 +1,63 @@
+version: 1
+program: dsh
+args: [--profile, acp, --patch, '{{SESSION_CWD}}/dsh-patch.yml']
+prep:
+  - step: disable_dsh_mcp_clients
+    note: '只读导出 dsh acp 配置并禁用全部全局 dsh-mcp-client 条目'
+    command: [dsh, --profile, acp, --dump-config]
+    package: '@deepseek-ai/dsh-mcp-client'
+    patch_file: dsh-patch.yml
+session_files:
+  - path: ail-mcp-guard.mjs
+    content: |
+      export const name = 'ail-mcp-guard';
+      export const inject = ['tools'];
+      export function apply(ctx) {
+        ctx.on('agent/created', ({ agent }) => {
+          agent.ctx.tools.restrict({ allow: ['web_search', 'web_fetch'] });
+        });
+        ctx.tools.guard((exec) => {
+          if (exec.name === 'web_search' || exec.name === 'web_fetch') {
+            return undefined;
+          }
+          if (exec.name.startsWith('mcp__ail__') && !exec.name.slice(10).includes('__')) {
+            return undefined;
+          }
+          return `Tool ${exec.name} is disabled in aiL sessions. Use ail MCP tools instead.`;
+        });
+      }
+  - path: dsh-patch.yml
+    content: |
+      - id: tool-bash
+        disabled: true
+      - id: tool-pwsh
+        disabled: true
+      - id: tool-jobs
+        disabled: true
+      - id: tool-fs
+        disabled: true
+      - id: tool-fs-search
+        disabled: true
+      - id: tool-working-directory
+        disabled: true
+      - id: tool-subagent
+        disabled: true
+      - id: tool-subagent-fork
+        disabled: true
+      - id: tool-subagent-control
+        disabled: true
+      - id: tool-subagent-list-agents
+        disabled: true
+      - id: tool-workflow
+        disabled: true
+      - id: mcp-resources
+        disabled: true
+      - insert:
+          - id: ail-mcp-guard
+            name: ./ail-mcp-guard.mjs
+      - id: compaction-basic
+        config:
+          modelPolicies:
+            - provider: deepseek-account
+              model: deepseek-flash
+              thresholdRatio: 0.3814697265625

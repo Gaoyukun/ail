@@ -1,0 +1,118 @@
+.panel {
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.muted {
+  margin: 0;
+  color: var(--desk-muted);
+}
+
+.host {
+  min-width: 0;
+}
+
+.hostName {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin: 4px 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.offline {
+  color: var(--desk-red);
+  font-weight: 400;
+}
+
+.commands {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.command {
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--desk-line);
+  border-radius: var(--desk-radius-md);
+  background: var(--desk-card);
+}
+
+.command[data-tone="failed"] {
+  border-color: var(--desk-red);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.line button {
+  flex: none;
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.state {
+  flex: 1 1 12em;
+  min-width: 0;
+  color: var(--desk-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.command[data-tone="running"] .state {
+  color: var(--desk-blue-ink);
+}
+
+.command[data-tone="ok"] .state {
+  color: var(--desk-green-ink);
+}
+
+.command[data-tone="failed"] .state {
+  color: var(--desk-red);
+}
+
+.failure {
+  margin: 6px 0;
+  color: var(--desk-red);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.output {
+  min-width: 0;
+  margin-top: 6px;
+}
+
+.output summary {
+  overflow: hidden;
+  color: var(--desk-muted);
+  font: 12px/1.5 var(--desk-font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.output pre {
+  max-height: 50vh;
+  margin: 6px 0 0;
+  padding: 6px 8px;
+  overflow: auto;
+  border-radius: var(--desk-radius-sm);
+  background: var(--desk-sunken);
+  font: 12px/1.45 var(--desk-font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

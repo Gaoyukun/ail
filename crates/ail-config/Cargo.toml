@@ -1,0 +1,18 @@
+[package]
+name = "ail-config"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+
+[dev-dependencies]
+ail-testkit.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true

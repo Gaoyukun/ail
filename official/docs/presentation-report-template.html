@@ -1,0 +1,236 @@
+<!doctype html>
+<!-- Presentation Report 模板：一份示例汇报，示范封面论点、章节、分步出现、逐个聚焦讲解、随讲解推进的图表、收尾的请求，
+     和最后的意见页（data-feedback：组件加上意见框和提交按钮，经先加载的页面接口 sdk.js 提交）。
+     复制后换成你的叙事，用不上的手法删掉，意见页保留；轻触、点击、横滑或键盘翻页，在哪里打开都一样。
+     结构、翻页约定与写法见 official/docs/presentation-report.md。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>良率提升阶段汇报</title>
+<link rel="stylesheet" href="/plugins/shell/static/kit/present.css">
+<!-- 浏览器标签图标由 present.js 给出，不写 rel="icon"。 -->
+<style>
+  /* 封面：论点，加一张一眼看懂它的图。 */
+  .cover { display: flex; flex-direction: column; padding-top: 128px; }
+  .eyebrow { margin: 0 0 40px; color: var(--deck-muted); font-size: 24px; font-weight: 600; letter-spacing: 0.08em; }
+  .cover h1 { max-width: 1400px; }
+  .cover .lead { font-size: 36px; }
+  .thesis { display: block; width: 1664px; height: 260px; margin-top: auto; overflow: visible; }
+  .thesis path { fill: none; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1;
+    stroke-dashoffset: 1; }
+  .thesis .before { stroke: var(--desk-line-strong); transition: stroke-dashoffset 0.7s ease-in; }
+  .thesis .after { stroke: var(--deck-accent); transition: stroke-dashoffset 0.6s ease-out 0.7s; }
+  .thesis.drawn path { stroke-dashoffset: 0; }
+  .thesis circle { fill: var(--deck-bg); stroke-width: 5; }
+  .thesis .start { stroke: var(--desk-line-strong); }
+  .thesis .end { fill: var(--deck-accent); stroke: var(--deck-accent); opacity: 0; transition: opacity 0.3s ease 1.3s; }
+  .thesis text { fill: var(--deck-muted); font: 500 26px var(--deck-font); font-variant-numeric: tabular-nums; }
+  .thesis .result { fill: var(--deck-accent-ink); font-size: 44px; font-weight: 600; opacity: 0;
+    transition: opacity 0.3s ease 1.3s; }
+  .thesis.drawn :is(.end, .result) { opacity: 1; }
+
+  /* 结果：一个主数字，两个旁证，在标题下的空间里居中。 */
+  .results { display: flex; flex-direction: column; }
+  .figures { display: grid; flex: 1; grid-template-columns: 1.2fr 1fr; align-items: center; gap: 96px; margin: 0 0 48px; }
+  .figure strong { display: block; line-height: 1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+  .figure p { margin: 20px 0 0; }
+  .main strong { font-size: 240px; letter-spacing: -0.035em; }
+  .main strong small { margin-left: 20px; color: var(--deck-muted); font-size: 48px; font-weight: 500; letter-spacing: 0; }
+  .side { display: grid; align-content: start; gap: 72px; padding-left: 96px; border-left: 2px solid var(--deck-line); }
+  .side strong { font-size: 120px; }
+
+  /* 原因：随讲解推进的折线图。 */
+  .trend { display: block; width: 1664px; height: 620px; margin-top: -8px; overflow: visible; }
+  .trend .grid line { stroke: var(--deck-line); stroke-width: 2; }
+  .trend .grid .base { stroke: var(--desk-line-strong); }
+  .trend text { fill: var(--deck-muted); font: 26px var(--deck-font); font-variant-numeric: tabular-nums; }
+  .trend .axis { text-anchor: end; }
+  .trend .month { text-anchor: middle; }
+  .trend .line { fill: none; stroke: var(--deck-fg); stroke-width: 5; stroke-linejoin: round; stroke-dasharray: 1;
+    stroke-dashoffset: 1; transition: stroke-dashoffset 1s cubic-bezier(0.3, 0.6, 0.2, 1); }
+  .trend.drawn .line { stroke-dashoffset: 0; }
+  .trend .point { opacity: 0; transition: opacity 0.3s ease; }
+  .trend.drawn .point { opacity: 1; transition-delay: calc(var(--i) * 0.2s + 0.3s); }
+  .trend .point circle { fill: var(--deck-bg); stroke: var(--deck-fg); stroke-width: 5; transition: fill 0.25s, stroke 0.25s; }
+  .trend .point text { fill: var(--deck-soft); font-weight: 600; text-anchor: middle; paint-order: stroke;
+    stroke: var(--deck-bg); stroke-width: 12px; stroke-linejoin: round; }
+  .trend .point[data-focused] circle { fill: var(--deck-accent); stroke: var(--deck-accent); }
+  .trend .point[data-focused] text { fill: var(--deck-accent-ink); }
+  .trend .note line { stroke: var(--deck-accent); stroke-width: 3; stroke-dasharray: 10 10; }
+  .trend .note text { text-anchor: end; }
+  .trend .note .what { fill: var(--deck-fg); font-size: 34px; font-weight: 600; }
+  .trend .note .gain { fill: var(--deck-accent-ink); font-size: 30px; }
+
+  /* 做法：先看全貌，再逐个讲，最后回到全貌。图和讲解在标题下的空间里居中。 */
+  .walk { display: flex; flex-direction: column; }
+  .stages { display: grid; grid-template-columns: repeat(4, 1fr); gap: 80px; margin: auto 0 0; padding: 0;
+    list-style: none; counter-reset: stage; }
+  .stages li { position: relative; margin: 0; padding: 36px 40px 48px; border: 2px solid var(--deck-line);
+    border-radius: 24px; background: var(--desk-card); counter-increment: stage;
+    transition: opacity 0.25s ease, border-color 0.25s ease; }
+  .stages li::before { content: counter(stage); display: block; margin-bottom: 20px; color: var(--deck-muted);
+    font-size: 28px; font-weight: 600; }
+  .stages li + li::after { content: "→"; position: absolute; left: -62px; top: 50%; translate: 0 -50%;
+    color: var(--desk-faint); font-size: 44px; }
+  .stages b { display: block; color: var(--deck-fg); font-size: 52px; font-weight: 600; line-height: 1.2; }
+  .stages span { display: block; margin-top: 10px; color: var(--deck-muted); font-size: 28px; }
+  .stages li[data-focused] { border-color: var(--deck-accent); }
+  .stages li[data-focused]::before { color: var(--deck-accent-ink); }
+  .back { display: block; width: 1664px; height: 120px; overflow: visible; }
+  .back path { fill: none; stroke: var(--desk-line-strong); stroke-width: 3; transition: stroke 0.25s; }
+  .back text { fill: var(--deck-muted); font: 26px var(--deck-font); text-anchor: middle; transition: fill 0.25s; }
+  .back[data-focused] path { stroke: var(--deck-accent); }
+  .back[data-focused] text { fill: var(--deck-accent-ink); }
+  .explain { display: grid; margin: 40px 0 auto; }
+  .explain > * { grid-area: 1 / 1; max-width: 1400px; margin: 0; font-size: 36px; }
+  .explain > [data-focus]:not([data-focused]) { visibility: hidden; }
+  .explain strong { color: var(--deck-accent-ink); }
+
+  /* 下一步：时间线在上，请求落在页面底部。 */
+  .plan { display: flex; flex-direction: column; }
+  .timeline { display: grid; grid-template-columns: repeat(3, 1fr); margin: 40px 0 0; padding: 0; list-style: none; }
+  .timeline li { position: relative; margin: 0; padding: 48px 64px 0 0; border-top: 3px solid var(--deck-line); }
+  .timeline li::before { content: ""; position: absolute; left: 0; top: -13px; width: 18px; height: 18px;
+    border: 4px solid var(--deck-fg); border-radius: 50%; background: var(--deck-bg); }
+  .timeline time { display: block; color: var(--deck-muted); font-size: 26px; font-weight: 600; }
+  .timeline b { display: block; margin: 8px 0 12px; color: var(--deck-fg); font-size: 44px; font-weight: 600; }
+  .timeline span { display: block; color: var(--deck-muted); font-size: 28px; }
+  .ask { margin: auto 0 16px; padding: 40px 48px; border-left: 8px solid var(--deck-accent); border-radius: 0 24px 24px 0;
+    background: var(--deck-surface); color: var(--deck-fg); font-size: 40px; line-height: 1.45; }
+  .ask b { display: block; margin-bottom: 8px; color: var(--deck-accent-ink); font-size: 24px; letter-spacing: 0.08em; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .thesis *, .trend *, .stages li, .back * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="deck">
+  <section class="slide cover" id="cover">
+    <p class="eyebrow">工艺优化项目 · 2026 年 11 月</p>
+    <h1>良率三个月提升 3.2 个百分点，下一步推广到二号线</h1>
+    <p class="lead">9 月上线温度补偿后，一号线良率从 91.2% 升到 94.4%。<br>今天请定：二号线是否按同样方法推进。</p>
+    <svg class="thesis" viewBox="0 0 1664 260" role="img" aria-label="一号线 6 月到 10 月的良率走势"></svg>
+    <aside class="notes">开场一句话：结论和今天要定的事。图只看形状：9 月之后明显抬升，后面几页讲为什么、怎么做到、下一步。</aside>
+  </section>
+
+  <section class="slide results" data-chapter="结果">
+    <h2>三项指标同时改善</h2>
+    <div class="figures">
+      <div class="figure main" data-step="1"><strong>+3.2<small>个百分点</small></strong>
+        <p>一号线良率，6 月 91.2% → 10 月 94.4%</p></div>
+      <div class="side">
+        <div class="figure" data-step="2"><strong>−40%</strong><p>异常排查时间</p></div>
+        <div class="figure" data-step="3"><strong>2 周</strong><p>一次工艺调整从提出到上线</p></div>
+      </div>
+    </div>
+    <aside class="notes">先讲良率，再讲两个旁证。良率来自 MES 月报，排查时间来自工单记录。</aside>
+  </section>
+
+  <section class="slide" data-chapter="原因" id="trend">
+    <h2>9 月上线温度补偿后，良率明显抬升</h2>
+    <svg class="trend" viewBox="0 0 1664 620" data-interactive role="img" aria-label="一号线 6 月到 10 月的月良率"></svg>
+    <aside class="notes">折线进入时画出来。按一下点出 9 月：温度补偿上线，当月 +1.5 个百分点。悬停各点可以看数值。</aside>
+  </section>
+
+  <section class="slide walk" data-chapter="做法">
+    <h2>每次调整都走同一条闭环</h2>
+    <ol class="stages">
+      <li data-focus="1"><b>采集</b><span>工站与传感器数据</span></li>
+      <li data-focus="2"><b>定位</b><span>找出影响良率的参数</span></li>
+      <li data-focus="3"><b>验证</b><span>小批量试调整方案</span></li>
+      <li data-focus="4"><b>上线</b><span>评审后上线并监控</span></li>
+    </ol>
+    <svg class="back" viewBox="0 0 1664 120" data-focus="4" aria-hidden="true">
+      <path d="M1496 0 V56 Q1496 88 1464 88 H200 Q168 88 168 56 V14 M152 30 L168 6 L184 30"/>
+      <text x="832" y="72">监控数据回到采集，开始下一轮</text>
+    </svg>
+    <div class="explain">
+      <p data-focus="1">每个工站每 5 秒上报温度、压力和节拍，按批次存档。</p>
+      <p data-focus="2">把良率与参数按批次对齐，找出和不良最相关的参数：一号线是<strong>回流焊温度</strong>。</p>
+      <p data-focus="3">先在一个班次试新参数，良率和不良类型都和上一周对比。</p>
+      <p data-focus="4">评审通过后全线上线；监控数据回到第一步，下一轮从这里开始。</p>
+      <p data-step="5">四步都有记录，每次调整都能追溯到具体批次。</p>
+    </div>
+    <aside class="notes">先整体说这是一个闭环，再逐步讲每一步做什么，最后回到全貌：每一步都有记录，可以追溯。</aside>
+  </section>
+
+  <section class="slide plan" data-chapter="下一步">
+    <h2>12 月推广到二号线，需要工艺工程师投入 2 天</h2>
+    <ol class="timeline">
+      <li data-step="1"><time>11 月底</time><b>二号线数据接入</b><span>与一号线用同一套采集</span></li>
+      <li data-step="2"><time>12 月第一周</time><b>小批量验证</b><span>一个班次试温度补偿</span></li>
+      <li data-step="3"><time>12 月中</time><b>评审后全线上线</b><span>监控两周，与一号线对比</span></li>
+    </ol>
+    <div class="ask" data-step="4"><b>需要</b>二号线工艺工程师各投入 2 天，配合参数核对与小批量验证。</div>
+    <aside class="notes">时间线逐个讲完，最后请领导确认人员投入。</aside>
+  </section>
+
+  <section class="slide" data-feedback>
+    <h2>请留下意见与建议</h2>
+    <p>特别想听：二号线的推广节奏是否合适，还缺哪些数据。</p>
+    <aside class="notes">意见框和提交按钮由组件加在下面。在控制面（报告页签或单独打开）提交的直接排进推送这一版的会话，可以提交多次；只读面和分享链接上不显示意见框。</aside>
+  </section>
+</main>
+<script src="/plugins/shell/static/sdk.js"></script>
+<script src="/plugins/shell/static/kit/present.js"></script>
+<script>
+  // 数据写在页面里。图在进入那一页时画出来；分步和聚焦由组件按 data-step、data-focus 处理。
+  const months = ["6 月", "7 月", "8 月", "9 月", "10 月"];
+  const yields = [91.2, 91.6, 92.0, 93.5, 94.4];
+
+  // 每次进入这一页都从头画。
+  function replay(slide, chart) {
+    slide.addEventListener("slideenter", () => {
+      chart.classList.remove("drawn");
+      void chart.getBoundingClientRect();
+      chart.classList.add("drawn");
+    });
+  }
+
+  {
+    const chart = document.querySelector(".thesis");
+    const x = (i) => 12 + i * 330;
+    const y = (v) => 230 - ((v - 90.8) / (94.6 - 90.8)) * 200;
+    const at = (i) => `${x(i)},${y(yields[i])}`;
+    chart.innerHTML = `
+      <path class="before" pathLength="1" d="M${[0, 1, 2].map(at).join(" L")}"/>
+      <path class="after" pathLength="1" d="M${[2, 3, 4].map(at).join(" L")}"/>
+      <circle class="start" cx="${x(0)}" cy="${y(yields[0])}" r="8"/>
+      <circle class="end" cx="${x(4)}" cy="${y(yields[4])}" r="11"/>
+      <text x="${x(0)}" y="${y(yields[0]) + 52}">6 月 91.2%</text>
+      <text class="result" x="${x(4) + 40}" y="${y(yields[4]) + 15}">10 月 94.4%</text>`;
+    replay(document.getElementById("cover"), chart);
+  }
+
+  {
+    const slide = document.getElementById("trend");
+    const chart = slide.querySelector(".trend");
+    const [left, right, top, bottom] = [110, 1600, 40, 520];
+    const x = (i) => left + 120 + i * ((right - left - 240) / 4);
+    const y = (v) => bottom - ((v - 90) / 5) * (bottom - top);
+    const grid = [90, 91, 92, 93, 94, 95].map((v) => `
+      <line class="${v === 90 ? "base" : ""}" x1="${left}" x2="${right}" y1="${y(v)}" y2="${y(v)}"/>
+      <text class="axis" x="${left - 20}" y="${y(v) + 9}">${v}%</text>`).join("");
+    const points = yields.map((v, i) => `
+      <g class="point" style="--i:${i}" ${i === 3 ? 'data-focus="1"' : ""}>
+        <title>${months[i]}：${v}%</title>
+        <circle cx="${x(i)}" cy="${y(v)}" r="11"/>
+        <text x="${x(i)}" y="${y(v) - 30}">${v}%</text>
+      </g>`).join("");
+    chart.innerHTML = `
+      <g class="grid">${grid}</g>
+      ${months.map((m, i) => `<text class="month" x="${x(i)}" y="${bottom + 60}">${m}</text>`).join("")}
+      <g class="note" data-step="1">
+        <line x1="${x(3)}" x2="${x(3)}" y1="${top}" y2="${bottom}"/>
+        <text class="what" x="${x(3) - 36}" y="${top + 40}">9 月上线温度补偿</text>
+        <text class="gain" x="${x(3) - 36}" y="${top + 86}">当月 +1.5 个百分点</text>
+      </g>
+      <path class="line" pathLength="1" d="M${yields.map((v, i) => `${x(i)},${y(v)}`).join(" L")}"/>
+      ${points}`;
+    replay(slide, chart);
+  }
+</script>
+</body>
+</html>

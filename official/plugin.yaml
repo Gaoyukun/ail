@@ -1,0 +1,159 @@
+version: 1
+roles:
+  - name: router
+    prompt: prompts/router.md
+    permissions: [workspace_read, goal_manage, workflow_dispatch, workflow_control, observe_board, observe_detail, observe_catalog]
+  - name: implement
+    prompt: prompts/implement.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: implement-frontend
+    prompt: prompts/implement-frontend.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: implement-review
+    prompt: prompts/implement-review.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, observe_board, observe_detail, observe_catalog]
+  - name: plan
+    prompt: prompts/plan.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: plan-review
+    prompt: prompts/plan-review.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, observe_board, observe_detail, observe_catalog]
+  - name: assistant
+    prompt: prompts/assistant.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: computer-use
+    prompt: prompts/computer-use.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: modeler
+    prompt: prompts/modeler.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: research
+    prompt: prompts/research.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: prototype
+    prompt: prompts/prototype.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: verify
+    prompt: prompts/verify.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: teacher
+    prompt: prompts/teacher.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: pm
+    prompt: prompts/pm.md
+    permissions: [workspace_read, workspace_write, assistant_call, report_present, observe_board, observe_detail, observe_catalog]
+  - name: new-project
+    prompt: prompts/new-project.md
+    permissions: [workspace_read, workspace_write, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: architect
+    prompt: prompts/architect.md
+    permissions: [workspace_read, workspace_write, workflow_dispatch, module_dispatch, workflow_control, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog, spec_write]
+  - name: architect-review
+    prompt: prompts/architect-review.md
+    permissions: [workspace_read, workspace_write, workflow_verify, event_emit, assistant_call, report_review, report_present, observe_board, observe_detail, observe_catalog]
+  - name: module-owner
+    prompt: prompts/module-owner.md
+    permissions: [workspace_read, workspace_write, workflow_dispatch, workflow_control, event_emit, assistant_call, report_review, report_present, worktree_manage, observe_board, observe_detail, observe_catalog]
+  - name: module-review
+    prompt: prompts/module-review.md
+    permissions: [workspace_read, workspace_write, workflow_verify, event_emit, assistant_call, report_review, report_present, observe_board, observe_detail, observe_catalog]
+  - name: brief
+    prompt: prompts/brief.md
+    permissions: [workspace_read, observe_catalog]
+  - name: media
+    prompt: prompts/media.md
+    permissions: [workspace_read]
+  - name: reporter
+    prompt: prompts/reporter.md
+    permissions: [workspace_read, workspace_write, observe_catalog]
+workflows:
+  - name: implement
+    role_class: worker
+    graph: execute
+    closing_mode: git_archive
+    chain:
+      - {node: implement, role: implement}
+      - {node: review, role: implement-review, rollback_to: implement, max_rounds: 3}
+  - name: implement-frontend
+    role_class: worker
+    graph: execute
+    closing_mode: git_archive
+    chain:
+      - {node: implement, role: implement-frontend}
+      - {node: review, role: implement-review, rollback_to: implement, max_rounds: 3}
+  - name: plan
+    role_class: worker
+    graph: execute
+    closing_mode: git_archive
+    chain:
+      - {node: plan, role: plan}
+      - {node: review, role: plan-review, rollback_to: plan, max_rounds: 3}
+  - name: assist
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: assist, role: assistant}
+  - name: computer-use
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: operate, role: computer-use}
+  - name: modeler
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: model, role: modeler}
+  - name: research
+    role_class: worker
+    graph: explore
+    closing_mode: none
+    chain:
+      - {node: research, role: research}
+  - name: prototype
+    role_class: worker
+    graph: explore
+    closing_mode: none
+    chain:
+      - {node: prototype, role: prototype}
+  - name: verify
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    budget_exempt: true
+    chain:
+      - {node: verify, role: verify}
+  - name: learn
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: teach, role: teacher}
+  - name: pm
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: pm, role: pm}
+  - name: new-project
+    role_class: worker
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: create, role: new-project}
+  - name: architect
+    role_class: architect
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: architect, role: architect}
+      - {node: review, role: architect-review, rollback_to: architect, max_rounds: 3}
+  - name: module-owner
+    role_class: module_owner
+    graph: execute
+    closing_mode: none
+    chain:
+      - {node: module-owner, role: module-owner}
+      - {node: review, role: module-review, rollback_to: module-owner, max_rounds: 3}

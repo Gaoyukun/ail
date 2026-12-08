@@ -1,0 +1,39 @@
+.ring {
+  display: inline-flex;
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  color: var(--desk-blue-ink);
+}
+
+.ring svg {
+  inline-size: 100%;
+  block-size: 100%;
+  animation: spin 900ms linear infinite;
+}
+
+.track {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  opacity: 0.22;
+}
+
+.arc {
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring svg {
+    animation: none;
+  }
+}

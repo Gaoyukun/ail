@@ -1,0 +1,139 @@
+# Desk 4 个监听面的路由表（ail-desk；architecture.md 第 7 节；上游 E01 §2–§4）。
+# planes：该路由注册在哪些面上（control | readonly | share | join）；没列的面上一律不存在（404/405）。
+# write：true 的路由只在 control 面（join 面的 3 个 HTTP 路由除外）。验收 E01.2 逐条请求本文件每个 write 路由，readonly 面必须 404/405。
+# 读接口一律有界（limit 默认 50、上限 200，超限报 PAGE_LIMIT_EXCEEDED）；各路由收哪些分页与过滤参数写在它的 note 里，没写的就没有；收查询参数的路由对不认得的参数回 400，note 里一个参数都没写的路由不读查询串、给了也忽略。过滤参数与条目字段同名（session_id、goal_id、workflow_id、state、kind 一类）。
+# 不分页的全集列表只回 {items}：/api/clients、/api/artifacts、/api/cfg/* 三张表、/api/shortcuts、/api/projects、/api/terminals。
+# 分页列表回 {items, has_more}，下一页的游标由调用方从手里的条目取，只有两族：
+#   序号游标（按 seq 升序）：tail=true 取最后一页、before_seq= 取更早的、after_seq= 取之后的，三者至多一个，都不给等同 tail=true；另有字节上限（64 KiB，对话块 1 MiB，至少回一条）：/api/goals、/api/reports、/api/reports/{id}（作用于 versions）、/api/journal、/api/sessions/{id}/blocks。
+#   新近游标（实体列表，新的在前）：before=<id> 取它之前的：/api/sessions、/api/jobs、/api/events、/api/clients/{name}/switches。
+#   按偏移读文本与观测查询的参数写在各自 note 里：/api/jobs/{id}/log、/api/docs、/api/telemetry/sessions/{id}/calls。
+# 响应体是 JSON（204、302 与文件路由除外）。成功一律 200，例外只有三处：202（异步受理，POST /api/jobs/{id}/kill）、204（没有回执的删除，DELETE /api/terminals/{id}）、302（GET /s/{token}）。
+# 错误体 {code, message, details?}（WebSocket 的错误帧同形，判别键 t = error），HTTP 状态 400（参数）、401（join 面证书）、403（CIDR、别源）、404、409（状态冲突）、413（过大）、422（领域拒绝）、500、501、502、503（未就绪）、504；
+#   所在面上没有的路由回空体的 404 或 405（不是 JSON）。路径里的 {file}、{path} 可跨多段。
+# stage：该路由最晚在哪个阶段可用。
+version: 1
+routes:
+  # —— 健康与外壳
+  - {method: GET,  path: /api/health,       planes: [control, readonly], stage: m1, note: '{status, version, instance, planes: {<面名>: [addr]}（只列配置了的面）, telemetry_degraded}'}
+  - {method: GET,  path: /api/capabilities, planes: [control, readonly], stage: m1, note: '{access_mode: control | readonly}'}
+  - {method: GET,  path: /,                 planes: [control, readonly], stage: m1, note: '生效外壳（内嵌或上传，见 /api/ui/shell）的 index.html，加 <meta name="ail-shell-build">；no-store'}
+  - {method: GET,  path: '/assets/{file}',  planes: [control, readonly], stage: m1, note: '外壳的构建产物：先找生效外壳，再找内嵌外壳，再找保留的上传外壳（已打开的旧页面懒加载旧 chunk 不 404）；immutable 缓存'}
+  - {method: GET,  path: /api/ui/plugins,   planes: [control, readonly], stage: m1, note: '{plugins: [{id, build, base_url, source, stored_at, manifest}], shell_build}：上传插件各自的生效构建，按 id 排序，不含外壳；shell_build 是生效外壳的构建号（没有外壳为 null），外壳拿它与页面的 ail-shell-build 比对、提示刷新；见 ui/cases.yaml 的 listing_cases；no-store'}
+  - {method: GET,  path: /api/ui/shell,     planes: [control, readonly], stage: rc, note: '{api_contract, binary, active: {build, source: embedded | uploaded, commit, host_api_version} | null, embedded: {build, commit, host_api_version} | null, uploaded: [{build, commit, binary, stored_at, active}]（新的在前，至多 5 个）, rejected: {build, reason} | null}；见 ui/shell.yaml；no-store'}
+  - {method: PUT,  path: /api/ui/shell,     planes: [control], write: true, stage: rc, note: '人类运维上传官方外壳（tar.gz：web/dist 原样，含 shell.json），?sha256= 是包的 SHA-256（缺少或多别的参数 400 INVALID_ARGUMENT，不符 400 INVALID_BUNDLE）；收下即生效并推 changed{ui}，回 {build, commit, source: uploaded}；400 INVALID_BUNDLE | SHELL_API_INCOMPATIBLE，413 BUNDLE_TOO_LARGE；见 ui/shell.yaml'}
+  - {method: POST, path: /api/ui/shell/activate, planes: [control], write: true, stage: rc, note: '{build}：切到保留的上传外壳，或 embedded 回到内嵌外壳；推 changed{ui}，回 {build, source}；404 NOT_FOUND（没保留这个构建）、400 SHELL_API_INCOMPATIBLE | INVALID_ARGUMENT'}
+  - {method: GET,  path: '/plugins/{plugin}/{build}/{file}', planes: [control, readonly], stage: m1, note: '某个上传插件构建里的文件；immutable 缓存'}
+  - {method: GET,  path: '/plugins/{plugin}/static/{path}',  planes: [control, readonly, share], stage: m1, note: '只服务 plugin = shell：生效外壳 static/ 下的文件（报告组件、图标、PWA 清单、SDK 类型包），no-cache；别的 plugin 一律 404'}
+  - {method: GET,  path: /api/live,         planes: [control, readonly], stage: m1, note: 'WebSocket 推送流，消息、种类与阶段见 api/live.yaml'}
+
+  # —— Client 与入网
+  - {method: GET,  path: /api/clients,                        planes: [control, readonly], stage: m1, note: '?limit=；items[] 每项 name、state（online | offline | switching | left）、online（state = online）、is_main、os、arch、version、capabilities（握手接受的能力位）、harnesses（在线时握手上报的可用 Harness 及版本 [{name, version}]，否则 []）、home（在线时握手上报的主目录，否则 null）、joined_at、last_seen_at、active_switch（进行中的版本切换 {id, from_version, to_version, phase, started_at}，没有为 null）'}
+  - {method: POST, path: /api/join-codes,                     planes: [control], write: true, stage: m1}
+  - {method: DELETE, path: '/api/clients/{name}',             planes: [control], write: true, stage: rc, note: '注销并吊销证书'}
+  - {method: GET,  path: /api/artifacts,                      planes: [control], stage: rc}
+  - {method: POST, path: /api/artifacts,                      planes: [control], write: true, stage: rc, note: '上传 ail 产物，按 SHA-256 存 artifacts/；请求体是原始字节，必带 Content-Length，元信息在查询参数 ?version=&os=&arch='}
+  - {method: POST, path: '/api/clients/{name}/switch-version', planes: [control], write: true, stage: rc, note: 'Daemon 对 version.switch 回 err 时 422 原码透出（如 SWITCH_NOT_SUPERVISED：前台运行、不归拉起器守的 Daemon），这条切换记 failed'}
+  - {method: GET,  path: '/api/clients/{name}/switches',      planes: [control, readonly], stage: rc, note: '该 Client 的版本切换历史，新的在前；新近游标（before=<切换 id>）；回 {items, has_more}'}
+
+  # —— 部署配置（cfg.db）与主仓
+  - {method: GET,  path: /api/cfg/harness-bindings,   planes: [control], stage: m1}
+  - {method: PUT,  path: /api/cfg/harness-bindings,   planes: [control], write: true, stage: m1}
+  - {method: GET,  path: /api/cfg/resource-capacity,  planes: [control], stage: m1}
+  - {method: PUT,  path: /api/cfg/resource-capacity,  planes: [control], write: true, stage: m1}
+  - {method: GET,  path: /api/cfg/plugin-envelopes,   planes: [control], stage: rc}
+  - {method: PUT,  path: /api/cfg/plugin-envelopes,   planes: [control], write: true, stage: rc}
+  - {method: GET,  path: '/api/state/{namespace}',                planes: [control], stage: m1, note: 'DeskState 整批读，?objects= 只读这些对象；语义与用例见 state/http.yaml'}
+  - {method: GET,  path: '/api/state/{namespace}/{object}/{key}', planes: [control], stage: m1, note: 'DeskState 单键读'}
+  - {method: PUT,  path: '/api/state/{namespace}/{object}/{key}', planes: [control], write: true, stage: m1, note: 'DeskState 写，可带 if_version'}
+  - {method: DELETE, path: '/api/state/{namespace}/{object}/{key}', planes: [control], write: true, stage: m1, note: 'DeskState 删，可带 ?if_version='}
+  - {method: GET,  path: /api/main-repo,              planes: [control, readonly], stage: m1, note: '主仓 Client、项目名、当前配置快照与最近一次拒收的错误'}
+  - {method: PUT,  path: /api/main-repo,              planes: [control], write: true, stage: m1, note: '首次登记主仓：{client, name, remote?}；之后改主仓 Client 报 MAIN_LOCK_VIOLATION'}
+  - {method: GET,  path: /api/catalog,                planes: [control, readonly], stage: m1, note: '当前 Catalog 摘要（还没有合法配置时 404 NOT_FOUND）：main_project、main_client、commits、roles: [{ref, permissions, executor, tier, binding, unbound?}]、goals: [{ref, input_schema, nodes: [{id, workflow, depends_on}]}]（Goal 模板，input_schema 原样）、workflows: [{ref, role_class, graph, closing_mode, budget_exempt, chain: [{node, role, rollback_to, max_rounds}]}]、intents、harnesses: [{name, default_mode, capacity}]、ui'}
+  - {method: GET,  path: /api/shortcuts,              planes: [control], stage: rc}
+  - {method: POST, path: '/api/shortcuts/{name}/run', planes: [control], write: true, stage: rc}
+
+  # —— 项目
+  - {method: GET,  path: /api/projects,          planes: [control, readonly], stage: m1, note: '项目由主仓 .ail/main.yaml 登记，这里只读；含落位 Client 与检出状态'}
+
+  # —— 目标、工作流、事件
+  - {method: GET,  path: /api/goals,                              planes: [control, readonly], stage: rc, note: '看板；序号游标；过滤 project=（旗下有该项目的 Workflow）、state=（running | waiting | failed | completed | terminated）'}
+  - {method: POST, path: /api/goals,                              planes: [control], write: true, stage: m1, note: 'kind = Story | Epic | Playbook'}
+  - {method: GET,  path: '/api/goals/{id}',                       planes: [control, readonly], stage: m1, note: '含双图 DAG'}
+  - {method: POST, path: '/api/goals/{id}/terminate',             planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/goals/{id}/architect-replace',     planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/goals/{id}/budget',                planes: [control], write: true, stage: rc, note: '人类给一个作用域显式扩容（上游 E06 §2.3「仅人类经运维控制口」）：{module_name?, explore_limit?, execute_limit?}，module_name 缺省为 Story 或 Epic 顶层作用域；至少给一项，给出的上限只许调高，否则 400 INVALID_ARGUMENT；目标或作用域不存在 404 NOT_FOUND；目标已终止 409 GOAL_TERMINATED；返回该作用域的 scope_budget，记 goal.budget_raised。MCP 工具面没有对应入口'}
+  - {method: GET,  path: '/api/workflows/{id}',                   planes: [control, readonly], stage: m1}
+  - {method: POST, path: '/api/workflows/{id}/send',              planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/terminate',         planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/retry-closing',     planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/retry-handoff',     planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/clear-fault',       planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/replace',           planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/workflows/{id}/verify',            planes: [control], write: true, stage: rc, note: '人类放行一个 verified = false 的工作流（architecture.md 3.4「节点级双钥匙审批」）；前驱已全 done 时同事务启动；回执 {workflow_id, state, verified, session_id}'}
+  - {method: GET,  path: /api/events,                             planes: [control, readonly], stage: rc, note: '事件队列，新的在前（id 倒序）；?state=、?target=router | <工作流 id>（router 即发给 Router 的，target_workflow_id 为 null）过滤，新近游标；回 {items, has_more}，items[] 每项 id、target_workflow_id、source、origin_kind、source_ref、kind、summary、payload、bytes、dedup_key、goal_id、workflow_id、state、consumed_session_id、consumed_turn_id、drop_reason、created_at、resolved_at'}
+  - {method: POST, path: /api/events,                             planes: [control], write: true, stage: rc, note: 'source = plugin 的统一入站；ail event emit 调它'}
+  - {method: POST, path: '/api/events/{id}/drop',                 planes: [control], write: true, stage: rc}
+  - {method: POST, path: /api/router/messages,                    planes: [control], write: true, stage: rc, note: 'source = user，发给 Router'}
+  - {method: POST, path: /api/router/rebuild,                     planes: [control], write: true, stage: rc, note: '按当前 harness_bindings 重建 Router 会话（递增 context_epoch，换新 Harness/Model/Thinking 并重新打开）；回 {session_id, harness, model, thinking, client, context_epoch}'}
+
+  # —— 会话
+  - {method: GET,  path: /api/sessions,                           planes: [control, readonly], stage: m1, note: '新的在前（created_at、id 倒序）；?owner=、?goal_id=、?workflow_id=、?status= 过滤，?before=<会话 id> 取它之前的；回 {items, has_more}；每项另有 wake_at、queued_at、machines（[{name, cwd}]，第一项是默认机）'}
+  - {method: POST, path: /api/sessions,                           planes: [control], write: true, stage: m1, note: '人类新建 owner = user 的直聊会话：Client、Harness、配置、权限 permissions（按 engine/permission-matrix.yaml 的 user 列校验；建会话页发的取值见 architecture.md 3.11）。rc 加机器集（architecture.md 3.7「MachineSet」）：可选 cwd（client 上的绝对路径，与 project 互斥）与 machines（[{name, cwd}]，client 以外的机器，cwd 为绝对路径；省略即建会话时在线的全部 Client 带各自主目录，[] 即只有 client）；名字未入网 422 UNKNOWN_CLIENT，离线 422 CLIENT_OFFLINE，相对路径、重名或含 client 400；用例见 mcp/tools.yaml 的 machine_set_cases'}
+  - {method: GET,  path: '/api/sessions/{id}',                    planes: [control, readonly], stage: m1, note: '列表项字段加 turns（最近 50 轮，在途轮带 input_blocks，已结束为 []）、inbox（排队的收件，最近 50 条 [{id, kind, origin_kind, body, interrupt, created_at}]）、sub_calls（子调用，最近 50 条 [{id, child_session_id, preset, state, created_at, ended_at}]）'}
+  - {method: GET,  path: '/api/sessions/{id}/blocks',             planes: [control, readonly], stage: m1, note: 'ChatBlock 分页，跨分片，序号游标，字节上限 1 MiB'}
+  - {method: GET,  path: '/api/sessions/{id}/turns/{turn}/raw',   planes: [control, readonly], stage: m1, note: '有界原文'}
+  - {method: POST, path: '/api/sessions/{id}/messages',           planes: [control], write: true, stage: m1, note: 'ScriptEngine 会话报 NON_INTERACTIVE_SESSION'}
+  - {method: POST, path: '/api/sessions/{id}/cancel',             planes: [control], write: true, stage: m1}
+  - {method: POST, path: '/api/sessions/{id}/close',              planes: [control], write: true, stage: m1, note: 'rc 起即上游 E08 §4.2 的「手动释放」：收件箱与 wake_at 不清，之后的输入先冷恢复再投递，不报 SESSION_CLOSED；关闭还没有结果时再关不重发'}
+  - {method: POST, path: '/api/sessions/{id}/config',             planes: [control], write: true, stage: rc, note: '运行期改 mode、model、thinking：体 {config_id, value}，答 {id}（这次改动的 id）；进程不在或正忙时排队，下次投递前先改；进度与读回见会话详情的 config_change、configs；上一个改动还没有结果报 409 CONFIG_PENDING'}
+  - {method: POST, path: '/api/sessions/{id}/takeover',           planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/sessions/{id}/handback',           planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/sessions/{id}/retry',              planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/sessions/{id}/confirm-close-failed', planes: [control], write: true, stage: rc, note: '强杀并确认进程树清空'}
+
+  # —— 报告与分享
+  - {method: GET,  path: /api/reports,                                    planes: [control, readonly], stage: rc, note: '序号游标；?workflow_id=、?goal_id=、?session_id=、?kind=review|presentation、?waiting=true 过滤；每项 {seq, id, kind, workflow_id, session_id, goal_id, name, waiting, version_count, latest}，不内嵌版本列表'}
+  - {method: GET,  path: '/api/reports/{id}',                             planes: [control, readonly], stage: rc, note: '序号游标作用于 versions'}
+  - {method: GET,  path: '/api/reports/{id}/versions/{v}/files/{path}',   planes: [control, readonly], stage: rc}
+  - {method: POST, path: '/api/reports/{id}/answer',                      planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/reports/{id}/skip',                        planes: [control], write: true, stage: rc}
+  - {method: POST, path: '/api/reports/{id}/feedback',                    planes: [control], write: true, stage: rc, note: '-P 的可选回复'}
+  - {method: PUT,  path: '/api/reports/{id}/versions/{v}/share',          planes: [control], write: true, stage: rc, note: '开启或关闭逐版本分享'}
+  - {method: GET,  path: '/s/{token}',                                    planes: [share], stage: m1, note: '有效 token 302 到该版本的入口文件；未知 token 404'}
+  - {method: GET,  path: '/s/{token}/{file}',                             planes: [share], stage: rc}
+
+  # —— 作业、终端与人类的 view
+  - {method: GET,  path: /api/jobs,                    planes: [control, readonly], stage: rc, note: '作业列表，新的在前（created_at、id 倒序）；?session_id= 只列该会话的，?state= 只列该状态的，?active=true 只列 queued 与 running 的，?before=<作业 id> 取它之前的，limit 默认 50、上限 200；回 {items, has_more}，items[] 每项 id、session_id、client、command（前 200 个字符）、resource、state、exit_code、log_bytes、created_at、started_at、ended_at；外壳的后台作业读它，收到 jobs 通知重读（architecture.md 3.11）'}
+  - {method: GET,  path: '/api/jobs/{id}',             planes: [control, readonly], stage: rc}
+  - {method: GET,  path: '/api/jobs/{id}/log',         planes: [control, readonly], stage: rc, note: '?offset=<字节偏移>（缺省从尾部往前取）、?limit=<行数>；回 {id, state, log_path, log_bytes, offset, next_offset, has_more, text}'}
+  - {method: POST, path: '/api/jobs/{id}/kill',        planes: [control], write: true, stage: rc, note: '202'}
+  - {method: GET,  path: /api/terminals,               planes: [control], stage: rc}
+  - {method: POST, path: /api/terminals,               planes: [control], write: true, stage: rc, note: '回新终端的列表项'}
+  - {method: GET,  path: '/api/terminals/{id}/io',     planes: [control], write: true, stage: rc, note: 'WebSocket，双向：二进制帧是终端字节流，文本帧是 JSON 控制消息，判别键 t（与 /api/live 一致）。页面发 {t: resize, cols, rows}；Desk 发 {t: replayed}（历史回放完、此后是实时输出）、{t: skipped}（历史被裁掉一段）、{t: replaced}（被另一个页面接管，随即关闭）、{t: exited, code}、{t: error, code, message}（这两条之后关闭）'}
+  - {method: DELETE, path: '/api/terminals/{id}',      planes: [control], write: true, stage: rc, note: '204'}
+  - {method: POST, path: /api/tools/call,              planes: [control], write: true, stage: rc, note: '建会话页选文件夹用（architecture.md 3.7「人类的 view」）：{host, tool, arguments}，tool 只许 view（别的 400 TOOL_NOT_ALLOWED）；host 未入网 422 UNKNOWN_CLIENT、离线 422 CLIENT_OFFLINE；相对路径按该机主目录；回 MCP 工具结果 {content, is_error}，content 各项照 MCP 原样（图片项的 mimeType 是驼峰，不按 snake_case 改名），输出上限同 mcp/tools.yaml 的 view'}
+
+  # —— 观测与设施
+  - {method: GET,  path: /api/telemetry/panel,                  planes: [control, readonly], stage: rc}
+  - {method: GET,  path: '/api/telemetry/goals/{id}/waterfall', planes: [control, readonly], stage: rc}
+  - {method: GET,  path: '/api/telemetry/sessions/{id}/calls',  planes: [control, readonly], stage: rc, note: '?after_seq=&limit=，按 seq 升序；回 {session_id, items, next_cursor}（下一页的 after_seq，没有更多为 null）'}
+  - {method: GET,  path: /api/telemetry/top-slow,               planes: [control, readonly], stage: rc}
+  - {method: GET,  path: /api/telemetry/anomalies,              planes: [control, readonly], stage: rc}
+  - {method: GET,  path: '/api/telemetry/diagnose/{target}',    planes: [control, readonly], stage: rc}
+  - {method: GET,  path: /api/journal,                          planes: [control, readonly], stage: rc, note: '序号游标；过滤 goal_id=、project=、since=、until=（时间窗，UTC 毫秒）'}
+  - {method: POST, path: /api/journal,                          planes: [control], write: true, stage: rc, note: '人工补录'}
+  - {method: GET,  path: /api/docs,                             planes: [control, readonly], stage: rc, note: '?name= 读一篇（按字节分页），不给即列出（按条目分页），?query= 过滤；?since= 起点，回 next_since（没有更多为 null）；与 MCP catalog_read 的 docs 同一套'}
+
+  # —— join 面（mTLS；/pair 例外）
+  - {method: GET,  path: /link,                  planes: [join], stage: m1, note: 'WebSocket 长连接，承载 6 个消息族'}
+  - {method: POST, path: /pair,                  planes: [join], write: true, stage: m1, note: '配对码换客户端证书；唯一不要求客户端证书的路由'}
+  - {method: GET,  path: '/artifacts/{sha256}',  planes: [join], stage: rc}
+  - {method: PUT,  path: '/ui-bundles/{plugin}', planes: [join], write: true, stage: m1, note: '主仓 Client 上传 UIPlugin 包（tar.gz：manifest.json v1 加构建产物，见 ui/cases.yaml），X-Bundle-Sha256 校验；必带 X-Bundle-Source: prebuilt | client_build（已构建目录直接传的 | 主仓 Client 从源码构建的），缺少或不认得 400 INVALID_BUNDLE、什么都不存'}
+# 隔离用例（e01_2_、e01_4_）：
+isolation:
+  - 'readonly 面：本表每个 write 路由都返回 404 或 405；GET /api/capabilities 回 access_mode = readonly'
+  - 'readonly 面拿到的只有只读存储句柄：即使绕过路由表直接调用领域写接口也不可能（类型上不存在）'
+  - 'share 面：除 /s/{token}、/s/{token}/{file} 与 /plugins/shell/static/{path} 外一律 404，包括 /api/health'
+  - 'join 面（TLS，客户端证书可选）：除 /link、/pair、/artifacts/{sha256}、/ui-bundles/{plugin} 外一律 404；没有有效客户端证书的连接只能访问 /pair，访问其余路由回 401；已吊销的证书一律 401'
+  - 'control 面不注册 /link、/pair'
+  - '别的源（e01_6_）：control 面带 Origin 头、且它与请求的 Host 不是同一个源的写请求，一律 403 ORIGIN_FORBIDDEN，不执行、不改库、不推通知；control 与 readonly 面的 WebSocket 升级（/api/live、/api/terminals/{id}/io）同样；不带 Origin 的请求（CLI、脚本）照常。在监听面上统一做，不逐个路由判断'

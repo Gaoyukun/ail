@@ -1,0 +1,136 @@
+# GET /api/live：control 与 readonly 面的推送 WebSocket（ail-desk 与 web/；architecture.md 3.9、frontend.md 第 5–6 节）。
+# 消息都是 JSON 文本帧，判别键 t（终端 io 的控制帧同用 t，routes.yaml）；引用会话、轮次一律写 session_id、turn_id，与 HTTP 同名。每条写路径该发哪些 changed 见 api/live-emissions.yaml。
+# 业务状态的权威只有 HTTP 读模型：changed 只叫页面重取；interaction 只是视觉与互动信号，页面不得据它改任何业务状态、不得用它代替重取，丢了、乱序或断线缺口都不影响正确性。
+# 用例以 contract_api_live_ 开头（Rust，ail-desk 的测试经真实 WebSocket 执行）。
+version: 1
+desk_to_page:
+  - {t: hello, fields: [shell_build, access_mode], note: '连上后的第一条'}
+  - {t: blocks, fields: [watch_id, session_id, blocks], note: '该会话按 seq 连续的一批 ChatBlock，至少 1 条；一批 ≤ 200 条且 ≤ 1 MiB，单条超限自成一批；每项与 GET /api/sessions/{id}/blocks 的项同形'}
+  - {t: caught_up, fields: [watch_id, session_id, seq], note: '订阅那一刻库里已有的都发完了，最后一条是 seq'}
+  - {t: delta, fields: [session_id, turn_id, kind, text], note: '在途轮次的流式增量，kind ∈ text | thought | tool；只推不存，断线不补；轮次结束后以 blocks 为准'}
+  - {t: changed, fields: [kind, id], note: '只说变了、不带内容，可合并；id 视种类可为 null；页面收到后重取'}
+  - {t: ping, fields: [], note: '每 15 秒一条；页面 45 秒没收到任何消息即断开重连'}
+  - {t: error, fields: [code, message, watch_id, session_id], note: '回答某个 watch 的带 watch_id 与 session_id，否则为 null'}
+  - {t: interaction, fields: [seq, at, kind, from, to, goal_id, detail], note: '领域交互（interaction_kinds）：Desk 对已有信号的投影，只推不存、不补发、可丢不可造；seq 在 Desk 进程内单调递增；from、to 是 entity_refs 之一；goal_id 可为 null；detail 是扁平对象，值只有字符串、数字、布尔与 null'}
+page_to_desk:
+  - {t: watch, fields: [watch_id, session_id, after_seq], note: 'watch_id 是页面在这条连接上取的非负整数，用过不再用；从头要给 0'}
+  - {t: unwatch, fields: [watch_id], note: '这条连接上没有这个订阅时什么也不做'}
+change_kinds:
+  - {kind: clients, id: client_name, stage: m1, note: '这台 Client 的行变了（入网、上下线、注销、主仓登记、切换开始与结束）'}
+  - {kind: artifacts, id: null, stage: rc, note: '产物列表'}
+  - {kind: sessions, id: null, stage: m1, note: '会话列表变了'}
+  - {kind: session, id: session_id, stage: m1, note: '会话状态、排队、轮次起止'}
+  - {kind: config, id: null, stage: m1, note: '主仓配置快照、Catalog 或 cfg.db 变了'}
+  - {kind: ui, id: null, stage: m1, note: 'UIPlugin 的生效构建变了'}
+  - {kind: desk_state, id: '<namespace>/<object>/<key>', stage: m1, note: 'DeskState 的一条写成或真的删掉了；被拒的写与删一条本来没有的不发（state/http.yaml）；同一个 id 才可合并'}
+  - {kind: goals, id: null, stage: rc, note: '看板'}
+  - {kind: goal, id: goal_id, stage: rc, note: '该目标的双图 DAG 与节点状态'}
+  - {kind: workflow, id: workflow_id, stage: rc}
+  - {kind: events, id: null, stage: rc, note: 'Router 队列与事件'}
+  - {kind: reports, id: null, stage: rc}
+  - {kind: jobs, id: session_id, stage: rc, note: '该会话的后台作业（入队、获准、输出增长、结束、被杀）；不属任何会话的作业 id 为 null'}
+  - {kind: terminals, id: null, stage: rc}
+  - {kind: switches, id: client_name, stage: rc}
+  - {kind: journal, id: null, stage: rc}
+# 交互的两端。from 按入口定：HTTP 写路由是 human；MCP 工具调用是调用它的会话（Router 会话记 router，工作流会话记它的工作流，
+# 自由会话记 session）；POST /api/events 的 source = plugin 记 plugin；引擎自发（到期、依赖解锁、链内自动切棒的发起方以外）记 desk。
+entity_refs:
+  - {kind: human, fields: []}
+  - {kind: desk, fields: []}
+  - {kind: router, fields: [session_id]}
+  - {kind: workflow, fields: [id]}
+  - {kind: session, fields: [id]}
+  - {kind: job, fields: [id]}
+  - {kind: resource, fields: [key, client]}
+  - {kind: client, fields: [name]}
+  - {kind: project, fields: [name]}
+  - {kind: plugin, fields: [id]}
+interaction_kinds:
+  - {kind: event.enqueued,     from: 发起者,              to: router,               detail: [event_id, event_kind], source: 'Router 队列入队（router/messages、events、event_emit、引擎投递的通知）'}
+  - {kind: event.dropped,      from: 发起者,              to: router,               detail: [event_id, reason]}
+  - {kind: event.delivered,    from: desk,                to: router,               detail: [count, turn_id], source: '一批事件交给 Router 的一轮'}
+  - {kind: session.message,    from: human,               to: session,              detail: [queued], source: 'POST /api/sessions/{id}/messages'}
+  - {kind: session.cancel,     from: human,               to: session,              detail: []}
+  - {kind: session.takeover,   from: human,               to: session,              detail: []}
+  - {kind: session.handback,   from: human,               to: session,              detail: []}
+  - {kind: workflow.dispatched, from: 发起者,             to: workflow,             detail: [graph, template, parent_workflow_id], source: 'POST /api/goals 建出的根工作流与 MCP 的派发'}
+  - {kind: workflow.replaced,  from: 发起者,              to: workflow,             detail: [replaced], source: 'to 是新工作流，replaced 是被替的'}
+  - {kind: workflow.sent,      from: 发起者,              to: workflow,             detail: [interrupt]}
+  - {kind: workflow.terminated, from: 发起者,             to: workflow,             detail: [cascade]}
+  - {kind: workflow.verified,  from: 发起者,              to: workflow,             detail: []}
+  - {kind: workflow.unlocked,  from: workflow,            to: workflow,             detail: [], source: '前驱 done 使后继起跑；from 是同一批里转为 done 的前驱（按 depends_on 边），Desk 推出，不改引擎'}
+  - {kind: chain.moved,        from: session,             to: workflow,             detail: [from_node, to_node, move], source: 'move = next | rollback；from 是交出的那一节的会话'}
+  - {kind: workflow.closing,   from: workflow,            to: project,              detail: [phase], source: 'phase = started | landed | failed'}
+  - {kind: report.pushed,      from: 'workflow | session', to: human,             detail: [report_id, report_kind, version]}
+  - {kind: report.withdrawn,   from: 'workflow | session', to: human,             detail: [report_id, version]}
+  - {kind: report.replied,     from: human,               to: 'workflow | session', detail: [report_id, version, action], source: 'action = answered | skipped | feedback'}
+  - {kind: subcall.started,    from: session,             to: session,              detail: [call_id, preset]}
+  - {kind: subcall.ended,      from: session,             to: session,              detail: [call_id, outcome], source: 'from 是子会话；outcome = returned | failed | cancelled'}
+  - {kind: job.started,        from: session,             to: job,                  detail: [client]}
+  - {kind: job.ended,          from: job,                 to: session,              detail: [state, exit_code]}
+  - {kind: resource.queued,    from: session,             to: resource,             detail: []}
+  - {kind: resource.granted,   from: resource,            to: session,              detail: []}
+  - {kind: resource.released,  from: session,             to: resource,             detail: []}
+  - {kind: resource.cancelled, from: session,             to: resource,             detail: []}
+  - {kind: client.online,      from: client,              to: desk,                 detail: [version]}
+  - {kind: client.offline,     from: client,              to: desk,                 detail: []}
+  - {kind: client.switch,      from: desk,                to: client,               detail: [switch_id, phase]}
+rules:
+  - '不漏不重：一个订阅的 blocks 严格按 seq 从 after_seq 的下一条连续发，历史与之后产生的走同一条路；落库的 ChatBlock 一定送到订阅着它、连接还在的页面'
+  - '页面断线重连后，以每个订阅收到的最后一个 seq 作 after_seq、换新的 watch_id 重订；caught_up 的 seq 小于页面手里最后一个时，页面丢掉手里的、从 0 重订'
+  - 'Desk 为每个订阅只记发到第几条，按连接的发送能力从库里续取；占用的内存不随页面落后多少增长'
+  - 'readonly 面与 control 面是同一条流（只读）；share 面没有 /api/live'
+  - '推送不改变任何状态：发消息、取消、关闭、建会话都走 HTTP'
+  - 'interaction 帧与 changed 互不替代：页面靠 changed 重取读模型，interaction 只驱动动效与交互流窗口；被拒的写不发 interaction'
+cases:
+  - id: hello-first
+    expect: {first: {t: hello, shell_build: '<内嵌外壳构建号>', access_mode: control}}
+  - id: readonly-hello
+    plane: readonly
+    expect: {first: {t: hello, access_mode: readonly}}
+  - id: watch-history-then-new
+    setup: {session_blocks: 3}
+    send: {t: watch, watch_id: 1, session_id: '<s>', after_seq: 0}
+    then: {turn_ends_with_blocks: 2}
+    expect: {sequence: ['blocks seq 1..3', 'caught_up seq 3', 'blocks seq 4..5']}
+  - id: watch-after-seq
+    setup: {session_blocks: 3}
+    send: {t: watch, watch_id: 1, session_id: '<s>', after_seq: 2}
+    expect: {sequence: ['blocks seq 3..3', 'caught_up seq 3']}
+  - id: watch-unknown-session
+    send: {t: watch, watch_id: 1, session_id: s_missing, after_seq: 0}
+    expect: {t: error, code: NOT_FOUND, watch_id: 1}
+  - id: watch-id-reused
+    send_sequence: [{t: watch, watch_id: 1, session_id: '<s>', after_seq: 0}, {t: watch, watch_id: 1, session_id: '<s>', after_seq: 0}]
+    expect: {second: {t: error, code: INVALID_ARGUMENT, watch_id: 1}}
+  - id: delta-not-replayed
+    setup: {turn_in_flight_with_deltas: 3}
+    action: {reconnect_and_watch_after_last_seq: true}
+    expect: {deltas_after_reconnect_for_past_text: 0, blocks_after_turn_end: true}
+  - id: changes-coalesced-not-lost
+    action: {client_online_flaps: 5, within_ms: 50}
+    expect: {changed_clients_at_least: 1, last_changed_after_last_flap: true}
+  - id: share-has-no-live
+    plane: share
+    expect: {status: 404}
+  - id: clients-changed-carries-name
+    action: {client_goes_online: c1}
+    expect: {changed: {kind: clients, id: c1}}
+  - id: interaction-human-takeover
+    setup: {waiting_workflow_session: true}
+    action: {http: POST, path: '/api/sessions/<s>/takeover'}
+    expect: {interaction: {kind: session.takeover, from: {kind: human}, to: {kind: session, id: '<s>'}}}
+  - id: interaction-mcp-dispatch-attributed-to-caller
+    setup: {architect_workflow_session: true}
+    action: {mcp_tool: workflow_dispatch, by: '<architect session>'}
+    expect: {interaction: {kind: workflow.dispatched, from: {kind: workflow, id: '<architect workflow>'}}}
+  - id: interaction-on-readonly
+    plane: readonly
+    action: {http_on_control: {method: POST, path: /api/router/messages}}
+    expect: {interaction: {kind: event.enqueued, from: {kind: human}, to: {kind: router}}}
+  - id: interaction-rejected-write-none
+    action: {http: POST, path: '/api/sessions/s_missing/takeover'}
+    expect: {status: 404, interactions_within_ms: {count: 0, ms: 150}}
+  - id: interaction-not-replayed
+    action: {takeover_then_reconnect: true}
+    expect: {interactions_after_reconnect_for_past: 0}

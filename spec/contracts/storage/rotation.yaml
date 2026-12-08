@@ -1,0 +1,59 @@
+# Append-Only 分片 4 步轮转的强杀点与续封结果（ail-store；architecture.md 3.1）。
+# 测试以 db_7_ 开头，Windows 与 Linux 各跑：父进程拉起真实子进程跑到 kill_at 后冻结，父进程用 OS 强杀
+# （Windows TerminateProcess、Linux SIGKILL），再起新进程执行 Store::open 续封，然后断言 expect。
+# 每个用例至少重复 iterations 次。所有用例通用断言（always）每次都要成立。
+version: 1
+always:
+  - '任意时刻 desk.db 里同一 log_kind 的 active 分片恰为 1 个'
+  - '续封后逐行校验：强杀前已提交的每一行都在，且只出现一次；内容哈希一致'
+  - '续封后 archive/ 里每个分片只读、库头字节 [18..20] == (1, 1)、没有 -wal 与 -shm'
+  - '续封后对新 active 分片追加一批并读回成功'
+iterations: 20
+cases:
+  - id: after-step1
+    kill_at: '第 1 步建好下一编号空库之后、desk.db 登记之前'
+    expect: {startup: ok, orphan_removed: true, active_seq: old, sealed_added: 0}
+  - id: after-step2
+    kill_at: '第 2 步提交（旧片 sealing、新片 active）之后，两片都有未 checkpoint 的 WAL'
+    expect: {startup: ok, resumed_branch: rerun_step4, sealed_added: 1}
+  - id: step4-after-checkpoint
+    kill_at: '第 4 步 wal_checkpoint(TRUNCATE) 之后、改 DELETE 之前，独占连接未关'
+    expect: {startup: ok, resumed_branch: rerun_step4, sealed_added: 1}
+  - id: step4-after-delete-mode
+    kill_at: '第 4 步 journal_mode = DELETE 之后、close 之前'
+    expect: {startup: ok, resumed_branch: rerun_step4, sealed_added: 1}
+  - id: step4-after-close
+    kill_at: '第 4 步 close 之后、rename 之前（单文件仍在活跃目录）'
+    expect: {startup: ok, resumed_branch: rerun_step4, sealed_added: 1}
+  - id: step4-after-rename
+    kill_at: '第 4 步 rename 进 archive/ 之后、设只读之前，desk.db 仍为 sealing'
+    expect: {startup: ok, resumed_branch: register_archived, sealed_added: 1}
+  - id: step4-after-readonly
+    kill_at: '第 4 步设只读之后、desk.db 登记 sealed 之前'
+    expect: {startup: ok, resumed_branch: register_archived, sealed_added: 1}
+  - id: double-crash
+    kill_at: '先在 after-step2 强杀；恢复进程跑到 step4-after-rename 时再强杀；第三次启动'
+    expect: {startup: ok, resumed_branch: register_archived, sealed_added: 1}
+  - id: both-paths-missing
+    setup: 'desk.db 有一个 sealing 分片，但活跃路径与 archive 路径都不存在'
+    expect: {startup: fail, code: SHARD_STATE_CORRUPT}
+  - id: both-paths-present
+    setup: 'desk.db 有一个 sealing 分片，活跃路径与 archive 路径同时存在'
+    expect: {startup: fail, code: SHARD_STATE_CORRUPT}
+# 并发与读的用例（同样 db_7_ 开头，不强杀）：
+concurrency:
+  - id: rotate-under-readers
+    setup: '1 个写者持续追加；transcripts 6 个、telemetry 4 个只读连接持续按 (session_id, seq) 游标分页读，覆盖 active 与 sealing'
+    rotations: {transcripts: 210, telemetry: 40}
+    expect: {busy_errors: 0, access_denied: 0, sharing_violation: 0, missing_rows: 0, duplicate_rows: 0}
+  - id: external-holder-blocks-seal
+    setup: '测试另开一个不经 Store 的连接占着即将封存的分片，然后触发轮转'
+    expect: {rotation_error: true, file_moved: false, rows_intact: true, next_rotation_after_release: ok}
+  - id: slow-read-interrupted
+    setup: '只读连接上跑超过 read_timeout 的查询，同时另一连接追加并 wal_checkpoint(TRUNCATE)'
+    expect: {read_error: READ_TIMEOUT, interrupted_within_ms_over_timeout: 100, checkpoint_busy: 0, connection_reusable: true}
+  - id: cold-shard-limit
+    setup: '查询命中 12 个冷分片，上限 8'
+    expect: {error: SHARD_LIMIT_EXCEEDED, shards_opened: 0, matched_count: 12}
+  - id: cold-shard-readonly
+    expect: {write_error_sqlite_code: 8, archive_concurrently: ok}

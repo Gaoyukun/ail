@@ -1,0 +1,109 @@
+# 帧 → 解码结果或错误码（ail-proto）。测试以 contract_proto_codec_ 开头，逐条喂给收方的解码器。
+# side：收方是谁（desk | daemon）。caps：握手已协商的能力位。awaiting：收方当前在等的请求 {id: [fam, t]}。
+# handshake_done：缺省为 true。frame 里的 <valid-body> 由测试替换成实现认可的该类型合法载荷；载荷字段由实现定义。
+# expect.ok：解出的 [fam, t]；expect.err：错误码；close：收方是否随即发 bye 并断开。
+# 用到尚未实现类型的用例随该类型一起启用。
+version: 1
+cases:
+  - id: hello-ok
+    side: desk
+    handshake_done: false
+    frame: '{"v":1,"id":1,"re":null,"fam":"link","t":"hello","b":<valid-body>}'
+    expect: {ok: [link, hello]}
+
+  - id: envelope-version-unsupported
+    side: desk
+    handshake_done: false
+    frame: '{"v":2,"id":1,"re":null,"fam":"link","t":"hello","b":<valid-body>}'
+    expect: {err: PROTO_VERSION_UNSUPPORTED, close: true}
+
+  - id: not-json
+    side: desk
+    frame: 'hello'
+    expect: {err: PROTO_DECODE_ERROR, close: true}
+
+  - id: binary-frame
+    side: desk
+    frame_binary_hex: '00010203'
+    expect: {err: PROTO_DECODE_ERROR, close: true}
+
+  - id: envelope-missing-re
+    side: desk
+    frame: '{"v":1,"id":1,"fam":"link","t":"ping","b":<valid-body>}'
+    expect: {err: PROTO_DECODE_ERROR, close: true}
+
+  - id: body-not-object
+    side: daemon
+    frame: '{"v":1,"id":7,"re":null,"fam":"session","t":"cancel","b":42}'
+    expect: {err: PROTO_DECODE_ERROR, close: true}
+
+  - id: unknown-family
+    side: desk
+    frame: '{"v":1,"id":7,"re":null,"fam":"files","t":"put","b":{}}'
+    expect: {err: PROTO_UNKNOWN_MESSAGE, close: true}
+
+  - id: unknown-type
+    side: daemon
+    frame: '{"v":1,"id":7,"re":null,"fam":"session","t":"explode","b":{}}'
+    expect: {err: PROTO_UNKNOWN_MESSAGE, close: true}
+
+  - id: wrong-direction
+    side: daemon
+    frame: '{"v":1,"id":7,"re":null,"fam":"project","t":"config_push","b":<valid-body>}'
+    expect: {err: PROTO_UNKNOWN_MESSAGE, close: true}
+
+  - id: frame-too-large
+    side: desk
+    frame_size_bytes: 16777217
+    expect: {err: PROTO_FRAME_TOO_LARGE, close: true}
+
+  - id: frame-at-limit
+    side: desk
+    frame_size_bytes: 16777216
+    frame_kind: 'link.bye，reason 填充到整帧正好 16 MiB'
+    expect: {ok: [link, bye]}
+
+  - id: response-matches-request
+    side: daemon
+    awaiting: {'5': [link, hello]}
+    handshake_done: false
+    frame: '{"v":1,"id":1,"re":5,"fam":"link","t":"welcome","b":<valid-body>}'
+    expect: {ok: [link, welcome]}
+
+  - id: response-wrong-type-for-request
+    side: daemon
+    awaiting: {'5': [link, hello]}
+    handshake_done: false
+    frame: '{"v":1,"id":1,"re":5,"fam":"link","t":"pong","b":{}}'
+    expect: {err: PROTO_DECODE_ERROR, close: true}
+
+  - id: err-response-any-family
+    side: daemon
+    awaiting: {'5': [link, hello]}
+    handshake_done: false
+    frame: '{"v":1,"id":1,"re":5,"fam":"link","t":"err","b":{"code":"JOIN_REVOKED","message":"client revoked"}}'
+    expect: {ok: [link, err]}
+
+  - id: unmatched-response-dropped
+    side: desk
+    awaiting: {}
+    frame: '{"v":1,"id":9,"re":77,"fam":"session","t":"closed","b":<valid-body>}'
+    expect: {err: PROTO_UNMATCHED_RESPONSE, close: false}
+
+  - id: capability-not-negotiated
+    side: daemon
+    caps: []
+    frame: '{"v":1,"id":3,"re":null,"fam":"project","t":"checkout","b":<valid-body>}'
+    expect: {err: CAPABILITY_NOT_NEGOTIATED, close: false}
+
+  - id: capability-negotiated
+    side: daemon
+    caps: [git]
+    frame: '{"v":1,"id":3,"re":null,"fam":"project","t":"checkout","b":<valid-body>}'
+    expect: {ok: [project, checkout]}
+
+  - id: request-before-hello
+    side: desk
+    handshake_done: false
+    frame: '{"v":1,"id":1,"re":null,"fam":"tool","t":"call","b":<valid-body>}'
+    expect: {err: PROTO_HANDSHAKE_REQUIRED, close: true}

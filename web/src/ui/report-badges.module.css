@@ -1,0 +1,22 @@
+.badges {
+  display: inline-flex;
+  flex: none;
+  gap: 0.25rem;
+  align-items: center;
+}
+
+.badge {
+  padding: 0 0.375rem;
+  border: 1px solid var(--desk-line-strong);
+  border-radius: var(--desk-radius-xs);
+  color: var(--desk-ink-soft);
+  font-family: var(--desk-font-mono);
+  font-size: 0.6875rem;
+}
+
+.waiting {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--desk-red);
+}

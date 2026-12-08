@@ -1,0 +1,37 @@
+version: 1
+program: devin
+args: [acp, --process-model, in-process]
+env:
+  DEVIN_PLUGIN_DISCOVERY: 'off'
+  AIL_ALLOW_MCP_SERVER: ail
+  AIL_ALLOW_TOOLS: web_search,webfetch
+default_mode: bypass
+prompt_error_resume:
+  code: -32021
+  error_data:
+    "cognition.ai/errorKind": empty_response
+    "cognition.ai/retryable": true
+  message: 继续
+prep:
+  - step: disable_devin_mcp_servers
+    note: '只读列出用户已配置 MCP 并写入会话 .devin/mcp_config.json 逐个禁用（同名 ail 冲突即拒建）'
+    command: [devin, mcp, list, --json, --process-model, in-process]
+    output: .devin/mcp_config.json
+    forbid_server: ail
+session_files:
+  - path: .devin/hooks.v1.json
+    content: |-
+      {
+        "PreToolUse": [
+          {
+            "matcher": ".*",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "ail hook-deny",
+                "fail_closed": true
+              }
+            ]
+          }
+        ]
+      }

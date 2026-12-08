@@ -1,0 +1,77 @@
+# 每条改变读模型的写路径必须发的 changed（ail-desk；architecture.md 3.9「推送口」；frontend.md 第 5 节「失效模型」的正确性前提）。
+# 用例以 contract_api_live_emissions_ 开头（Rust，ail-cli 的测试：真实 Desk 与 Daemon、真实写路由或真实 Daemon 信号、真实 /api/live 连接，
+#   不调推送口的内部接口）。
+# expect_changed：写成功后 2 秒内必须收到的 (kind, id) 全部出现（可以多发别的、可以合并，不可以少）。
+# expect_none：写被拒（或本来没有读模型）后 300 ms 内一条 changed 都不发。
+# setup 名字的含义见 setups；<…> 是 setup 里建出或动作里新建的实体。
+version: 1
+setups:
+  base: 'Desk 加主仓 Client c1（在线、主仓已登记、检出完成）；Catalog 有只用脚本引擎的角色、Playbook tools/two-step（节点 n1 → n2，n2 depends_on n1）、快捷命令 hello'
+  bare: 'Desk 加在线 Client c1，主仓未登记'
+  playbook_running: 'base，建了 tools/two-step 的 Goal <g>：n1 的工作流 <w1> running（会话 <s1>），n2 的工作流 <w2> pending'
+  queued_job: 'playbook_running，<s1> 起了一个后台作业 <j>，因资源容量为 0 处于 queued'
+  unverified_blocked: 'base 加一个 Story <g>，工作流 <w> verified = false，前驱 <wp> 还没 done'
+  unverified_ready: 'base 加一个 Story <g>，工作流 <w> verified = false，前驱都已 done'
+  workflow_fault: 'base 加一个 Story <g>，工作流 <w> 带 fault（closing_failed、handoff_failed 或别的，按用例）'
+  replace_tree: 'base 加一个 Story <g>：已 terminated 的工作流 <old> 有子工作流 <child> 与后继 <succ>'
+  epic: 'base 加一个 Epic <g>，架构师工作流 <arch>'
+  user_session: 'base 加一个空闲的人类直聊会话 <s>'
+  workflow_session: 'playbook_running 的 <s1> 处于等待（交互会话，可接管）'
+  failed_session: 'base 加一个 status = failed 的会话 <s>'
+  close_failed_session: 'base 加一个 close_failed 的会话 <s>'
+  waiting_review: 'playbook_running，<s1> 推了一个 -R <r> 版本 1，waiting'
+  presentation: 'playbook_running，<s1> 推了一个 -P <r> 版本 1'
+  event_pending: 'base，Router 队列里有一条 pending 事件 <e>'
+  terminal: 'base，c1 有 pty 能力位，开着终端 <t>'
+cases:
+  - {id: pair,                     setup: bare,  action: 'POST /pair（新 Client c2 用配对码）', expect_changed: [{kind: clients, id: c2}]}
+  - {id: client-online,            setup: base,  action: 'c2 的 Daemon 连上 /link',        expect_changed: [{kind: clients, id: c2}]}
+  - {id: client-offline,           setup: base,  action: 'c1 的 Daemon 断开',               expect_changed: [{kind: clients, id: c1}]}
+  - {id: client-delete,            setup: base,  action: 'DELETE /api/clients/c2（已入网的 c2）', expect_changed: [{kind: clients, id: c2}]}
+  - {id: artifact-upload,          setup: base,  action: 'POST /api/artifacts',            expect_changed: [{kind: artifacts, id: null}]}
+  - {id: switch-version,           setup: base,  action: 'POST /api/clients/c1/switch-version', expect_changed: [{kind: switches, id: c1}, {kind: clients, id: c1}]}
+  - {id: cfg-bindings,             setup: base,  action: 'PUT /api/cfg/harness-bindings',  expect_changed: [{kind: config, id: null}]}
+  - {id: cfg-capacity,             setup: base,  action: 'PUT /api/cfg/resource-capacity', expect_changed: [{kind: config, id: null}]}
+  - {id: cfg-capacity-admits-job,  setup: queued_job, action: 'PUT /api/cfg/resource-capacity（容量调到 1）', expect_changed: [{kind: config, id: null}, {kind: jobs, id: '<s1>'}]}
+  - {id: cfg-envelopes,            setup: base,  action: 'PUT /api/cfg/plugin-envelopes',  expect_changed: [{kind: config, id: null}]}
+  - {id: state-put,                setup: base,  action: 'PUT /api/state/shell/global/language', expect_changed: [{kind: desk_state, id: shell/global/language}]}
+  - {id: state-delete,             setup: base,  action: 'DELETE /api/state/shell/global/language（先写过）', expect_changed: [{kind: desk_state, id: shell/global/language}]}
+  - {id: main-repo-register,       setup: bare,  action: 'PUT /api/main-repo {client: c1, name: main}，再等检出完成', expect_changed: [{kind: config, id: null}, {kind: clients, id: c1}, {kind: journal, id: null}], expect_changed_after_checkout: [{kind: config, id: null}]}
+  - {id: shortcut-run,             setup: base,  action: 'POST /api/shortcuts/hello/run',  expect_changed: [{kind: sessions, id: null}, {kind: session, id: '<new>'}, {kind: journal, id: null}]}
+  - {id: goal-create,              setup: base,  action: 'POST /api/goals（tools/two-step）', expect_changed: [{kind: goals, id: null}, {kind: goal, id: '<new goal>'}, {kind: workflow, id: '<new n1>'}, {kind: sessions, id: null}, {kind: journal, id: null}]}
+  - {id: goal-terminate,           setup: queued_job, action: 'POST /api/goals/<g>/terminate', expect_changed: [{kind: goals, id: null}, {kind: goal, id: '<g>'}, {kind: workflow, id: '<w1>'}, {kind: workflow, id: '<w2>'}, {kind: sessions, id: null}, {kind: session, id: '<s1>'}, {kind: jobs, id: '<s1>'}, {kind: journal, id: null}]}
+  - {id: goal-architect-replace,   setup: epic,  action: 'POST /api/goals/<g>/architect-replace', expect_changed: [{kind: goals, id: null}, {kind: goal, id: '<g>'}, {kind: workflow, id: '<arch>'}, {kind: workflow, id: '<new arch>'}, {kind: journal, id: null}]}
+  - {id: goal-budget,              setup: unverified_blocked, action: 'POST /api/goals/<g>/budget {execute_limit: 30}', expect_changed: [{kind: goals, id: null}, {kind: goal, id: '<g>'}, {kind: journal, id: null}]}
+  - {id: workflow-send,            setup: playbook_running, action: 'POST /api/workflows/<w1>/send', expect_changed: [{kind: workflow, id: '<w1>'}, {kind: goal, id: '<g>'}, {kind: session, id: '<s1>'}, {kind: sessions, id: null}]}
+  - {id: workflow-terminate,       setup: queued_job, action: 'POST /api/workflows/<w1>/terminate', expect_changed: [{kind: workflow, id: '<w1>'}, {kind: goal, id: '<g>'}, {kind: goals, id: null}, {kind: sessions, id: null}, {kind: session, id: '<s1>'}, {kind: jobs, id: '<s1>'}, {kind: journal, id: null}]}
+  - {id: workflow-retry-closing,   setup: workflow_fault, action: 'POST /api/workflows/<w>/retry-closing（closing_failed）', expect_changed: [{kind: workflow, id: '<w>'}, {kind: goal, id: '<g>'}, {kind: journal, id: null}]}
+  - {id: workflow-retry-handoff,   setup: workflow_fault, action: 'POST /api/workflows/<w>/retry-handoff（handoff_failed）', expect_changed: [{kind: workflow, id: '<w>'}, {kind: goal, id: '<g>'}, {kind: events, id: null}, {kind: journal, id: null}]}
+  - {id: workflow-clear-fault,     setup: workflow_fault, action: 'POST /api/workflows/<w>/clear-fault', expect_changed: [{kind: workflow, id: '<w>'}, {kind: goal, id: '<g>'}, {kind: journal, id: null}]}
+  - {id: workflow-replace,         setup: replace_tree, action: 'POST /api/workflows/<old>/replace', expect_changed: [{kind: workflow, id: '<new>'}, {kind: workflow, id: '<old>'}, {kind: workflow, id: '<child>'}, {kind: workflow, id: '<succ>'}, {kind: goal, id: '<g>'}, {kind: goals, id: null}, {kind: journal, id: null}]}
+  - {id: workflow-verify-blocked,  setup: unverified_blocked, action: 'POST /api/workflows/<w>/verify', expect_changed: [{kind: workflow, id: '<w>'}, {kind: goal, id: '<g>'}, {kind: journal, id: null}]}
+  - {id: workflow-verify-ready,    setup: unverified_ready, action: 'POST /api/workflows/<w>/verify', expect_changed: [{kind: workflow, id: '<w>'}, {kind: goal, id: '<g>'}, {kind: sessions, id: null}, {kind: journal, id: null}]}
+  - {id: events-ingest,            setup: base,  action: 'POST /api/events（source = plugin）', expect_changed: [{kind: events, id: null}]}
+  - {id: events-drop,              setup: event_pending, action: 'POST /api/events/<e>/drop', expect_changed: [{kind: events, id: null}]}
+  - {id: router-message,           setup: base,  action: 'POST /api/router/messages',      expect_changed: [{kind: events, id: null}]}
+  - {id: session-create,           setup: base,  action: 'POST /api/sessions',             expect_changed: [{kind: sessions, id: null}, {kind: session, id: '<new>'}, {kind: journal, id: null}]}
+  - {id: session-message,          setup: user_session, action: 'POST /api/sessions/<s>/messages', expect_changed: [{kind: session, id: '<s>'}, {kind: sessions, id: null}]}
+  - {id: session-config,           setup: user_session, action: 'POST /api/sessions/<s>/config', expect_changed: [{kind: session, id: '<s>'}, {kind: sessions, id: null}]}
+  - {id: session-close,            setup: user_session, action: 'POST /api/sessions/<s>/close', expect_changed: [{kind: session, id: '<s>'}, {kind: sessions, id: null}]}
+  - {id: session-confirm-close-failed, setup: close_failed_session, action: 'POST /api/sessions/<s>/confirm-close-failed', expect_changed: [{kind: session, id: '<s>'}, {kind: sessions, id: null}]}
+  - {id: session-retry,            setup: failed_session, action: 'POST /api/sessions/<s>/retry', expect_changed: [{kind: session, id: '<s>'}, {kind: sessions, id: null}]}
+  - {id: session-takeover-workflow, setup: workflow_session, action: 'POST /api/sessions/<s1>/takeover', expect_changed: [{kind: session, id: '<s1>'}, {kind: sessions, id: null}, {kind: workflow, id: '<w1>'}, {kind: goal, id: '<g>'}]}
+  - {id: session-handback-workflow, setup: workflow_session, action: 'takeover 后 POST /api/sessions/<s1>/handback', expect_changed: [{kind: session, id: '<s1>'}, {kind: sessions, id: null}, {kind: workflow, id: '<w1>'}, {kind: goal, id: '<g>'}]}
+  - {id: report-answer,            setup: waiting_review, action: 'POST /api/reports/<r>/answer', expect_changed: [{kind: reports, id: null}, {kind: session, id: '<s1>'}, {kind: journal, id: null}]}
+  - {id: report-skip,              setup: waiting_review, action: 'POST /api/reports/<r>/skip', expect_changed: [{kind: reports, id: null}, {kind: session, id: '<s1>'}, {kind: journal, id: null}]}
+  - {id: report-feedback,          setup: presentation, action: 'POST /api/reports/<r>/feedback', expect_changed: [{kind: reports, id: null}]}
+  - {id: report-share,             setup: presentation, action: 'PUT /api/reports/<r>/versions/1/share', expect_changed: [{kind: reports, id: null}, {kind: journal, id: null}]}
+  - {id: job-lifecycle,            setup: playbook_running, action: '<s1> 起后台作业，等它输出再结束', expect_changed: [{kind: jobs, id: '<s1>'}], note: '入队、开跑、每次输出增长、结束各至少一条（输出可合并）'}
+  - {id: job-kill,                 setup: queued_job, action: 'POST /api/jobs/<j>/kill', expect_changed: [{kind: jobs, id: '<s1>'}]}
+  - {id: terminal-create,          setup: terminal, action: 'POST /api/terminals',          expect_changed: [{kind: terminals, id: null}]}
+  - {id: terminal-delete,          setup: terminal, action: 'DELETE /api/terminals/<t>',    expect_changed: [{kind: terminals, id: null}]}
+  - {id: journal-manual,           setup: playbook_running, action: 'POST /api/journal {goal_id: <g>}', expect_changed: [{kind: journal, id: null}, {kind: goal, id: '<g>'}, {kind: goals, id: null}]}
+  - {id: ui-bundle-upload,         setup: base,  action: 'PUT /ui-bundles/demo（主仓 Client）', expect_changed: [{kind: ui, id: null}]}
+  - {id: rejected-binding,         setup: base,  action: 'PUT /api/cfg/harness-bindings（不存在的 Harness）', expect_status: 422, expect_none: true}
+  - {id: rejected-state-conflict,  setup: base,  action: 'PUT /api/state/shell/global/language?if_version=99', expect_status: 409, expect_none: true}
+  - {id: rejected-unknown-session, setup: base,  action: 'POST /api/sessions/s_missing/takeover', expect_status: 404, expect_none: true}
+  - {id: join-code-no-read-model,  setup: base,  action: 'POST /api/join-codes',           expect_none: true}

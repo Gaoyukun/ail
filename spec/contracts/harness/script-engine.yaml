@@ -1,0 +1,108 @@
+# ScriptEngine（harness_id = script-engine，interactive = false）的结算真值表（上游 E08 §4.3）。
+# 测试以 contract_harness_script_ 开头，Windows 与 Linux 都跑。脚本由 ail-testkit 的夹具程序 script-fixture 扮演：
+# 按 argv 决定行为（--exit N、--stdout S、--stderr S、--write-report JSON、--write-raw TEXT、--sleep-ms N、
+# --spawn-grandchild、--kill-self、--echo-stdin-to PATH），不经 Shell，两平台同一套。
+#
+# 输入：每轮把 {goal_id, workflow_id, node_id, turn_seq, round, workdir, inputs, prev_report, trigger_message}
+#       作为一行 JSON 写进 stdin 后关闭；HTTP 模式以同一 JSON 为请求体 POST。
+# 环境：AIL_REPORT_FILE（report_file 模式，本轮专用路径，轮前不存在）、AIL_MCP_ENDPOINT、AIL_SESSION_AUTH。
+# 结算：成功即 TurnOutcome.report = 报告 JSON；失败即 TURN_FAILED { reason, exit_code, signal, output_tail }。
+#       合成报告的 summary 为 "exit_code=<N>"；revise 的 reason 与 output_tail 取 stdout+stderr 合并输出的最后 2 KiB。
+#       所有结果 usage = null，raw_content 含完整 stdout 与 stderr；轮末进程树清空，process_alive = false。
+# timeout_ms：用例未写即 10000。
+version: 1
+cases:
+  - id: 00-reject-human-chat
+    mode: exit_code
+    turn: {human_chat: true}
+    expect: {error: NON_INTERACTIVE_SESSION, spawned: false}
+
+  - id: 01a-spawn-failed-report-file
+    mode: report_file
+    argv: ['{tmp}/does-not-exist']
+    expect: {turn_failed: spawn_failed}
+  - id: 01b-spawn-failed-exit-code
+    mode: exit_code
+    argv: ['{tmp}/does-not-exist']
+    expect: {turn_failed: spawn_failed}
+  - id: 01c-timeout-kills-tree
+    mode: exit_code
+    timeout_ms: 1000
+    argv: ['{fixture}', --spawn-grandchild, --sleep-ms, '60000']
+    expect: {turn_failed: timeout, grandchild_alive_after: false, process_alive_after: false, finished_within_ms: 6000}
+  - id: 01d-killed-by-signal
+    mode: report_file
+    argv: ['{fixture}', --kill-self]
+    expect: {turn_failed: killed_by_signal, signal_or_status_present: true}
+
+  - id: 02a-missing-report
+    mode: report_file
+    argv: ['{fixture}', --exit, '0']
+    expect: {turn_failed: missing_report_file}
+  - id: 02b-corrupted-report
+    mode: report_file
+    argv: ['{fixture}', --write-raw, '{"state": "done", ', --exit, '0']
+    expect: {turn_failed: corrupted_report_file}
+
+  - id: 03a-exit0-report-file
+    mode: report_file
+    rollback_to: build
+    input: {goal_id: g_demo01, workflow_id: w_demo01, node_id: check, turn_seq: 1, round: 1, inputs: {k: v}, prev_report: null, trigger_message: go}
+    argv: ['{fixture}', --echo-stdin-to, '{tmp}/stdin.json', --write-report, '{"state":"done","summary":"ok","verdict":"pass"}', --exit, '0']
+    expect:
+      report: {state: done, summary: ok, verdict: pass}
+      usage: null
+      stdin_json_equals_input: true
+  - id: 03b-exit0-exit-code-no-rollback
+    mode: exit_code
+    argv: ['{fixture}', --stdout, all green, --exit, '0']
+    expect: {report: {state: done, summary: exit_code=0}}
+  - id: 03c-exit0-exit-code-with-rollback
+    mode: exit_code
+    rollback_to: build
+    argv: ['{fixture}', --exit, '0']
+    expect: {report: {state: done, summary: exit_code=0, verdict: pass}}
+
+  - id: 04a-nonzero-report-file-with-report
+    mode: report_file
+    rollback_to: build
+    argv: ['{fixture}', --write-report, '{"state":"done","summary":"lint","verdict":"revise","reason":"3 errors"}', --exit, '3']
+    expect: {report: {state: done, summary: lint, verdict: revise, reason: 3 errors}}
+  - id: 04b-nonzero-report-file-missing
+    mode: report_file
+    argv: ['{fixture}', --exit, '3']
+    expect: {turn_failed: missing_report_file, exit_code: 3}
+  - id: 04c-nonzero-exit-code-with-rollback
+    mode: exit_code
+    rollback_to: build
+    argv: ['{fixture}', --stderr, 'FAIL: test_x', --exit, '3']
+    expect: {report: {state: done, summary: exit_code=3, verdict: revise, reason_ends_with: 'FAIL: test_x'}}
+  - id: 04d-nonzero-exit-code-no-rollback
+    mode: exit_code
+    argv: ['{fixture}', --stderr, 'boom', --exit, '3']
+    expect: {turn_failed: non_zero_exit, exit_code: 3, output_tail_ends_with: boom}
+
+  - id: 05a-http-200-report
+    mode: http
+    server: {status: 200, body: '{"state":"done","summary":"api ok"}'}
+    expect: {report: {state: done, summary: api ok}, request_body_equals_input: true}
+  - id: 05b-http-non-2xx
+    mode: http
+    server: {status: 500, body: 'oops'}
+    expect: {turn_failed: http_non_2xx, http_status: 500}
+  - id: 05c-http-transport-error
+    mode: http
+    server: none
+    expect: {turn_failed: http_transport_error}
+
+  - id: 06-cancel-mid-run-kills-tree
+    mode: exit_code
+    argv: ['{fixture}', --spawn-grandchild, --sleep-ms, '60000']
+    action: {cancel_after_ms: 300}
+    expect: {stop: cancelled, grandchild_alive_after: false, process_alive_after: false}
+  - id: 07-close-failed-surviving-pids
+    mode: exit_code
+    process_tree: fault_survivor
+    argv: ['{fixture}', --sleep-ms, '60000']
+    action: {cancel_after_ms: 300}
+    expect: {error: CLOSE_FAILED, surviving_pids_non_empty: true, process_alive_after: true}

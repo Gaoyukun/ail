@@ -1,0 +1,392 @@
+# 会话可见的 MCP 工具面（上游 E08 §3）：23 个工具、所属权限、参数与输出上限。
+# 门禁 1：实现里登记的工具名集合 == 本文件全部条目减去门禁 1 测试旁的未实现清单（见 architecture.md 第 9 节）。
+# 工具名、权限、参数名与类型、输出上限都是面向 Agent 的接口，实现必须逐项一致；报错正文以错误码开头。
+#
+# permission：会话需持有的原子权限；always 表示所有会话恒可见。
+# params：type ∈ string | integer | boolean | string[] | object；req 为 true 即必填。
+# multi_host：true 表示冻结的 MachineSet 多于 1 台时才多一个 host 参数（取值为 MachineSet 内的机器名）；单机时不暴露。
+# only_multi_host：true 表示单机 MachineSet 时整个工具不可见。
+# output：结果正文的硬上限；超出时按 overflow 处理，绝不把大块原文塞回 MCP。
+version: 1
+tools:
+  # —— 工作区（在会话所在机或 host 指定机上执行）
+  - name: view
+    permission: workspace_read
+    multi_host: true
+    params:
+      path: {type: string}
+      paths: {type: 'string[]', note: '1..16 个，与 path 二选一'}
+      offset: {type: integer, note: '文本为起始行（1 起）；PDF 为起始页；目录为起始条目'}
+      limit: {type: integer}
+      encoding: {type: string}
+    output: {max_bytes: 8192, overflow: '截断并给出续读用的 offset'}
+    note: '文本带行号；目录列条目；PNG/JPEG/GIF/WebP/BMP 作为图片内容返回；PDF 抽文字。会话的 Harness 定义写了 media_read_tool 时，图片与音视频改为复制进会话草稿目录、返回该路径与「用 <media_read_tool> 读它」的指引（architecture.md 3.6）'
+    stage: m1
+  - name: grep
+    permission: workspace_read
+    multi_host: true
+    params:
+      pattern: {type: string, req: true}
+      path: {type: string}
+      glob: {type: string}
+      mode: {type: string, enum: [content, files, count]}
+      context: {type: integer, max: 20}
+      case_insensitive: {type: boolean}
+      limit: {type: integer}
+      offset: {type: integer}
+    output: {max_bytes: 8192, overflow: '截断并给出续读用的 offset'}
+    note: '遵守 .gitignore，跳过 .git 与二进制'
+    stage: m1
+  - name: glob
+    permission: workspace_read
+    multi_host: true
+    params:
+      pattern: {type: string, req: true}
+      path: {type: string}
+      limit: {type: integer}
+      offset: {type: integer}
+    output: {max_bytes: 8192, overflow: '截断并给出续读用的 offset'}
+    stage: m1
+  - name: edit
+    permission: workspace_write
+    multi_host: true
+    params:
+      path: {type: string, req: true}
+      old_text: {type: string, req: true}
+      new_text: {type: string, req: true}
+      replace_all: {type: boolean}
+    output: {max_bytes: 2048}
+    note: '找不到或多处命中（未设 replace_all）即报错；保持原编码与换行'
+    stage: m1
+  - name: write
+    permission: workspace_write
+    multi_host: true
+    params:
+      path: {type: string, req: true}
+      content: {type: string, req: true}
+    output: {max_bytes: 2048}
+    note: '自动建父目录，整文件覆盖；覆盖已有文件时沿用它的编码与换行，新文件按原文写；只收文本，二进制走 copy'
+    stage: m1
+  - name: run
+    permission: workspace_write
+    multi_host: true
+    params:
+      command: {type: string, req: true}
+      cwd: {type: string}
+      wait_s: {type: integer, max: 45}
+    output: {max_bytes: 16384, overflow: '只回尾部并给出完整日志的 log_path；超过 wait_s 转后台作业并回 job_id'}
+    note: 'Windows 用 PowerShell，Linux 用 bash；stdin 关闭；命中 2 个及以上插件资源即事前拒绝'
+    stage: rc
+  - name: job
+    permission: workspace_write
+    multi_host: true
+    params:
+      id: {type: string, note: '缺省即列出本会话的作业'}
+      kill: {type: boolean}
+      wait_s: {type: integer, max: 45}
+    output: {max_bytes: 16384, overflow: '只回尾部并给出 log_path'}
+    stage: rc
+  - name: copy
+    permission: workspace_write
+    only_multi_host: true
+    params:
+      from_host: {type: string, req: true}
+      from_path: {type: string, req: true}
+      to_host: {type: string, req: true}
+      to_path: {type: string, req: true}
+      wait_s: {type: integer, max: 45}
+    output: {max_bytes: 2048}
+    note: '经 Desk 中转的分块流，端到端 SHA-256；断线即失败，由调用方重试'
+    stage: rc
+
+  # —— 编排
+  - name: goal_create
+    permission: goal_manage
+    params:
+      kind: {type: string, req: true, enum: [Story, Epic, Playbook]}
+      title: {type: string, req: true}
+      project: {type: string, req: true}
+      request: {type: string}
+      template: {type: string}
+      inputs: {type: object}
+      idempotency_key: {type: string}
+    output: {max_bytes: 4096}
+    stage: rc
+  - name: architect_replace
+    permission: goal_manage
+    params:
+      goal_id: {type: string, req: true}
+      request: {type: string, req: true}
+      project: {type: string}
+      template: {type: string}
+      adopt_children: {type: boolean}
+      idempotency_key: {type: string}
+    output: {max_bytes: 4096}
+    stage: rc
+  - name: workflow_dispatch
+    permission: workflow_dispatch
+    params:
+      project: {type: string, req: true}
+      template: {type: string, req: true}
+      title: {type: string, req: true}
+      request: {type: string, req: true}
+      goal_id: {type: string}
+      task_id: {type: string}
+      depends_on: {type: 'string[]'}
+      basis: {type: 'string[]'}
+      replaces: {type: string}
+      idempotency_key: {type: string}
+    output: {max_bytes: 4096, note: '回执带双图 scope_budget 与 budget_exempt'}
+    stage: rc
+  - name: module_dispatch
+    permission: module_dispatch
+    params:
+      project: {type: string, req: true}
+      module_name: {type: string, req: true}
+      title: {type: string, req: true}
+      request: {type: string, req: true}
+      template: {type: string}
+      task_id: {type: string}
+      depends_on: {type: 'string[]'}
+      basis: {type: 'string[]'}
+      replaces: {type: string}
+      adopt_children: {type: boolean}
+      idempotency_key: {type: string}
+    output: {max_bytes: 4096, note: '回执带双图 scope_budget'}
+    stage: rc
+  - name: workflow_send
+    permission: workflow_control
+    params:
+      workflow_id: {type: string, req: true}
+      message: {type: string, req: true}
+      node_id: {type: string}
+      interrupt: {type: boolean}
+      images: {type: 'string[]'}
+      idempotency_key: {type: string}
+    output: {max_bytes: 2048, note: '回执带 target_node_id 与 target_session_id'}
+    stage: rc
+  - name: workflow_terminate
+    permission: workflow_control
+    params:
+      workflow_id: {type: string}
+      goal_id: {type: string, note: '只有持 goal_manage 的会话可传；与 workflow_id 二选一'}
+      reason: {type: string, req: true}
+    output: {max_bytes: 2048}
+    stage: rc
+  - name: workflow_verify
+    permission: workflow_verify
+    params:
+      workflow_id: {type: string, req: true}
+    output: {max_bytes: 2048, note: '回执带 workflow_id、state、verified 与 session_id（放行后立刻启动时）'}
+    stage: rc
+  - name: event_emit
+    permission: event_emit
+    params:
+      kind: {type: string, req: true}
+      summary: {type: string, req: true}
+      payload: {type: object}
+      goal_id: {type: string}
+    output: {max_bytes: 1024}
+    note: '保留 kind 报 RESERVED_EVENT_KIND；summary + payload 超过 8 KiB 报 EVENT_TOO_LARGE'
+    stage: rc
+
+  # —— 协作交付
+  - name: assistant_call
+    permission: assistant_call
+    params:
+      preset: {type: string, req: true}
+      request: {type: string, req: true}
+      paths: {type: 'string[]'}
+    output: {max_bytes: 1024, note: '立即回 session_id 与 call_id'}
+    stage: rc
+  - name: report_review
+    permission: report_review
+    params:
+      action: {type: string, enum: [push, withdraw]}
+      title: {type: string}
+      path: {type: string}
+      entry: {type: string}
+      question: {type: object, note: '与 path 二选一'}
+    output: {max_bytes: 1024}
+    stage: rc
+  - name: report_present
+    permission: report_present
+    params:
+      path: {type: string, req: true}
+      title: {type: string, req: true}
+      entry: {type: string}
+    output: {max_bytes: 1024}
+    stage: rc
+  - name: worktree
+    permission: worktree_manage
+    params:
+      action: {type: string, req: true, enum: [start, finish, drop]}
+      project: {type: string, note: 'start 必填'}
+      name: {type: string, req: true}
+      message: {type: string, note: 'finish 必填，作为 Squash Commit 的提交信息'}
+    output: {max_bytes: 2048, note: 'start 回 Worktree 路径；finish 回提交哈希'}
+    note: 'finish 是合入关口：spec_write 校验、Git 写锁、1 条 Squash Commit、删除 Worktree 目录与临时分支'
+    stage: m1
+
+  # —— 观察
+  - name: board_view
+    permission: observe_board
+    params:
+      goal_id: {type: string}
+      project: {type: string}
+      include_completed: {type: boolean}
+      detail: {type: string, enum: [compact, full]}
+    output: {max_bytes: 16384, overflow: '截断并提示缩小范围'}
+    stage: rc
+  - name: inspect
+    permission: always
+    params:
+      target: {type: string, req: true, note: 'self | goal_id | workflow_id | session_id；非 self 需 observe_detail'}
+      view: {type: string, enum: [summary, result, events, transcript]}
+      after_seq: {type: integer}
+      limit: {type: integer, default: 50, max: 200}
+    output: {max_bytes: 32768, overflow: '分页，回下一页的 after_seq'}
+    stage: m1
+  - name: catalog_read
+    permission: observe_catalog
+    params:
+      kind: {type: string, req: true, enum: [projects, docs, journal]}
+      name: {type: string}
+      query: {type: string}
+      since: {type: integer}
+      until: {type: integer}
+      limit: {type: integer}
+    output: {max_bytes: 16384, overflow: '分页'}
+    stage: rc
+
+# 不是工具的权限：spec_write 只在三处合入关口生效，永远不出现在 tools/list 里。
+# 工具面用例：测试以 contract_mcp_ 开头，经真实 ail mcp 垫片与 testkit 的 Daemon 执行。
+# expect_tools 按集合比较；用到尚未实现工具的用例随该工具一起启用。
+cases:
+  - id: list-empty-permissions
+    permissions: []
+    machine_set: [m1]
+    expect_tools: [inspect]
+  - id: list-read-single-host
+    permissions: [workspace_read]
+    machine_set: [m1]
+    expect_tools: [inspect, view, grep, glob]
+    expect_no_param: {view: host, grep: host, glob: host}
+  - id: list-write-multi-host
+    permissions: [workspace_read, workspace_write]
+    machine_set: [m1, m2]
+    expect_tools: [inspect, view, grep, glob, edit, write, run, job, copy]
+    expect_param_enum: {view.host: [m1, m2], copy.to_host: [m1, m2]}
+  - id: list-write-single-host-hides-copy
+    permissions: [workspace_read, workspace_write]
+    machine_set: [m1]
+    expect_tools: [inspect, view, grep, glob, edit, write, run, job]
+  - id: spec-write-never-listed
+    permissions: [spec_write, workspace_read]
+    machine_set: [m1]
+    expect_tools: [inspect, view, grep, glob]
+  - id: call-invisible-tool
+    permissions: [workspace_read]
+    machine_set: [m1]
+    call: {tool: write, args: {path: a.txt, content: x}}
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', connection: kept, file_absent: a.txt}
+  - id: call-host-outside-machine-set
+    permissions: [workspace_read]
+    machine_set: [m1, m2]
+    call: {tool: view, args: {path: ., host: m3}}
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', connection: kept}
+  - id: missing-token
+    token: none
+    request: tools/list
+    expect: {protocol_error: {code: -32600, message_contains: UNAUTHORIZED}}
+  - id: wrong-token
+    token: random
+    request: tools/list
+    expect: {protocol_error: {code: -32600, message_contains: UNAUTHORIZED}}
+  - id: token-dead-after-session-end
+    token: of_closed_session
+    request: tools/list
+    expect: {protocol_error: {code: -32600, message_contains: UNAUTHORIZED}}
+  - id: inspect-self
+    permissions: []
+    machine_set: [m1]
+    call: {tool: inspect, args: {target: self}}
+    expect: {json_contains_keys: [session_id, owner, permissions, machine_set, first_prompt]}
+  - id: inspect-other-without-permission
+    permissions: []
+    machine_set: [m1]
+    call: {tool: inspect, args: {target: '{other_session_id}'}}
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:'}
+  - id: args-byte-exact
+    permissions: [workspace_read, workspace_write]
+    machine_set: [m1]
+    call: {tool: write, args: {path: u.txt, content: "中文\t\"引号\"\\反斜杠\r\n🙂"}}
+    expect: {file_bytes_equal_utf8: "中文\t\"引号\"\\反斜杠\r\n🙂"}
+
+# 机器集的组成与各机目录（architecture.md 3.7「MachineSet」）：测试以 e08_7_ 开头，rc 启用；经 Desk 的真实入口建会话，Desk 与各 Daemon 由 testkit 起。
+# clients：在场的 Client（online: false 即建会话时离线）；目录写成占位，测试换成临时目录：{home:<机器>} 是该机在 link.hello 里报的主目录，{dir:<名字>} 是测试另建的目录。
+# create：by: engine 为引擎派发的 Workflow 会话，Harness 在 client 上；by: user 为 POST /api/sessions，body 只写与机器集有关的键。
+# expect.machine_set：inspect(self) 给出的 [{name, cwd}]，默认机在前；{session_cwd} 是会话打开后的 cwd。after：建会话之后发生的事；call：随后以该会话调用的工具。
+machine_set_cases:
+  - id: engine-session-takes-every-online-client
+    clients: [{name: m1}, {name: m2}, {name: m3, online: false}]
+    create: {by: engine, client: m1}
+    expect: {machine_set: [{name: m1, cwd: '{session_cwd}'}, {name: m2, cwd: '{home:m2}'}]}
+  - id: user-session-default-takes-every-online-client
+    clients: [{name: m1}, {name: m2}]
+    create: {by: user, body: {client: m1}}
+    expect: {machine_set: [{name: m1, cwd: '{session_cwd}'}, {name: m2, cwd: '{home:m2}'}]}
+  - id: user-session-picks-folder-and-machines
+    clients: [{name: m1}, {name: m2}, {name: m3}]
+    create: {by: user, body: {client: m1, cwd: '{dir:w1}', machines: [{name: m3, cwd: '{dir:w3}'}]}}
+    expect: {machine_set: [{name: m1, cwd: '{dir:w1}'}, {name: m3, cwd: '{dir:w3}'}]}
+  - id: user-session-no-other-machines
+    clients: [{name: m1}, {name: m2}]
+    create: {by: user, body: {client: m1, machines: []}}
+    expect: {machine_set: [{name: m1, cwd: '{session_cwd}'}], expect_no_param: {view: host}}
+  - id: user-session-unknown-machine-refused
+    clients: [{name: m1}]
+    create: {by: user, body: {client: m1, machines: [{name: mx, cwd: '{dir:wx}'}]}}
+    expect: {http_status: 422, code: UNKNOWN_CLIENT, session_created: false}
+  - id: user-session-offline-machine-refused
+    clients: [{name: m1}, {name: m2, online: false}]
+    create: {by: user, body: {client: m1, machines: [{name: m2, cwd: '{dir:w2}'}]}}
+    expect: {http_status: 422, code: CLIENT_OFFLINE, session_created: false}
+  - id: user-session-relative-dir-refused
+    clients: [{name: m1}, {name: m2}]
+    create: {by: user, body: {client: m1, machines: [{name: m2, cwd: rel/dir}]}}
+    expect: {http_status: 400, session_created: false}
+  - id: relative-path-on-the-chosen-machine
+    clients: [{name: m1}, {name: m2}]
+    create: {by: user, body: {client: m1, machines: [{name: m2, cwd: '{dir:w2}'}]}}
+    files: {m2: {'{dir:w2}/a.txt': on-m2}}
+    call: {tool: view, args: {path: a.txt, host: m2}}
+    expect: {text_contains: on-m2}
+  - id: machine-offline-after-creation
+    clients: [{name: m1}, {name: m2}]
+    create: {by: user, body: {client: m1}}
+    after: [{offline: m2}]
+    call: {tool: view, args: {path: ., host: m2}}
+    expect: {tool_error_prefix: 'CLIENT_OFFLINE:', connection: kept}
+  - id: client-online-later-not-added
+    clients: [{name: m1}, {name: m2}, {name: m3, online: false}]
+    create: {by: user, body: {client: m1}}
+    after: [{online: m3}]
+    call: {tool: view, args: {path: ., host: m3}}
+    expect: {tool_error_prefix: 'AUTHZ_DENIED:', machine_set: [{name: m1, cwd: '{session_cwd}'}, {name: m2, cwd: '{home:m2}'}]}
+
+# 控制面的人类 view（architecture.md 3.7「人类的 view」，POST /api/tools/call）：测试以 e08_7_ 开头，rc 启用；占位同上。
+human_view_cases:
+  - id: view-a-folder-on-a-client
+    clients: [{name: m1}, {name: m2}]
+    files: {m2: {'{home:m2}/proj/a.txt': x}}
+    body: {host: m2, tool: view, arguments: {path: proj}}
+    expect: {http_status: 200, is_error: false, text_contains: a.txt}
+  - id: other-tools-refused
+    clients: [{name: m1}]
+    body: {host: m1, tool: write, arguments: {path: a.txt, content: x}}
+    expect: {http_status: 400, code: TOOL_NOT_ALLOWED, file_absent: '{home:m1}/a.txt'}
+  - id: offline-client-refused
+    clients: [{name: m1}, {name: m2, online: false}]
+    body: {host: m2, tool: view, arguments: {path: .}}
+    expect: {http_status: 422, code: CLIENT_OFFLINE}

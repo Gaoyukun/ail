@@ -1,0 +1,255 @@
+# UIPlugin v1 的包、清单、上传、列出、取文件与装载（ail-desk、ail-daemon、web/；architecture.md 3.11；frontend.md 第 7 节）。
+# 上传、来源与列出用例以 contract_ui_ 开头（Rust，ail-cli：经 join 面 PUT /ui-bundles/{plugin} 上传，经 control、readonly、share 面读取）；
+# 装载用例以 contract_ui_load_ 开头（web/ 的 Vitest：替身 Platform 记录全部请求与动态导入）；源码构建见 acceptance.md X.4 的 x_4_。
+#
+# 包：tar.gz，根上是 manifest.json 加构建产物。清单字段与规则见 frontend.md 第 7 节「插件包与清单」，Desk 与外壳按同一份规则校验，
+#   每一层都拒收不认得的字段。下面 manifest 只写和缺省有出入的字段；缺省清单是：
+#   {schemaVersion: 1, id: <URL 的 plugin>, name: Demo, version: 1.0.0, hostApiVersion: '^1.0.0', entry: entry.js,
+#    contributes: {views: [{id: main, title: {zh: 主视图, en: Main}}]}, files: <按实际文件算出>}；缺省文件是 [entry.js]。
+# 构建号：包内逐文件（含 manifest.json）的相对路径与内容按路径排序后算 SHA-256，取前 12 个十六进制字符。
+# 上限：文件数 ≤ 256，解包后合计 ≤ 16 MiB，单文件 ≤ 8 MiB。
+# desk.db ui_bundles：plugin = id；version = <清单 version>+<构建号>；sha256 = 整个 tar.gz 的 SHA-256；host_api = hostApiVersion 的 MAJOR；
+#   source = X-Bundle-Source（prebuilt | client_build）。upload_cases 不写 header_source 的按 prebuilt 发。
+version: 1
+upload_cases:
+  - id: accept-views
+    bundle: {manifest: {styles: [style.css]}, files: [entry.js, style.css, chunk-a.js]}
+    header_sha256: correct
+    expect: {status: 200, stored: 'ui-bundles/<id>/<构建号>/', row: {host_api: 1, source: prebuilt}, listed: {build: '<构建号>', base_url: '/plugins/<id>/<构建号>/', source: prebuilt}}
+  - id: accept-theme
+    bundle: {manifest: {contributes: {themes: [{id: amber, label: {zh: 琥珀, en: Amber}, layout: skin, stylesheet: theme.css}]}}, files: [entry.js, theme.css]}
+    expect: {status: 200, listed: {manifest_contributes_themes_0_id: amber}}
+  - id: accept-combined
+    bundle: {manifest: {contributes: {views: [{id: main, title: {zh: 主, en: Main}}], themes: [{id: w, label: {zh: 世界, en: World}, layout: world, stylesheet: w.css}], shellSlots: [{id: stats, slot: right.panel, title: {zh: 统计, en: Stats}}]}}, files: [entry.js, w.css]}
+    expect: {status: 200}
+  - id: accept-future-host-api
+    bundle: {manifest: {hostApiVersion: '^2.0.0'}}
+    expect: {status: 200, row: {host_api: 2}, listed: {manifest_hostApiVersion: '^2.0.0'}}
+  - id: accept-exact-host-api
+    bundle: {manifest: {hostApiVersion: '1.0.0'}}
+    expect: {status: 200, row: {host_api: 1}}
+  - id: reupload-same-content-idempotent
+    upload_twice: true
+    expect: {status: 200, rows: 1}
+  - id: new-content-switches-active
+    upload_sequence: [{entry_js: 'v1'}, {entry_js: 'v2'}]
+    expect: {status: 200, active_build: second, first_build_files_still_served: true}
+  - id: keeps-latest-five-builds
+    upload_sequence_count: 6
+    expect: {builds_on_disk: 5, oldest_removed: true}
+  - id: archive-sha-mismatch
+    header_sha256: wrong
+    expect: {status: 400, code: INVALID_BUNDLE, stored: nothing}
+  - id: id-mismatch-url
+    bundle: {manifest: {id: other}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: reserved-shell-id
+    url_plugin: shell
+    bundle: {manifest: {id: shell}}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: shell}
+  - id: schema-version-unsupported
+    bundle: {manifest: {schemaVersion: 2}}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: schemaVersion}
+  - id: legacy-fields-rejected
+    bundle: {manifest: {kind: views, static: static}}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: kind}
+  - id: legacy-ail-ui-json-only
+    bundle: {no_manifest_json: true, extra_files: {ail-ui.json: '{"id":"demo","kind":"views"}'}}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: manifest.json}
+  - id: invalid-host-api-version
+    bundle: {manifest: {hostApiVersion: latest}}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: hostApiVersion}
+  - id: host-api-prerelease-rejected
+    bundle: {manifest: {hostApiVersion: '^1.0.0-beta'}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: version-with-plus-rejected
+    bundle: {manifest: {version: '1.0.0+abc'}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: missing-declared-entry
+    bundle: {manifest: {entry: main.js}, files: [entry.js]}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: main.js}
+  - id: entry-not-js
+    bundle: {manifest: {entry: entry.css}, files: [entry.css]}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: missing-declared-style
+    bundle: {manifest: {styles: [style.css]}, files: [entry.js]}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: style.css}
+  - id: missing-theme-stylesheet
+    bundle: {manifest: {contributes: {themes: [{id: a, label: {zh: a, en: a}, layout: skin, stylesheet: a.css}]}}, files: [entry.js]}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: unknown-theme-layout
+    bundle: {manifest: {contributes: {themes: [{id: a, label: {zh: a, en: a}, layout: full, stylesheet: a.css}]}}, files: [entry.js, a.css]}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: unknown-slot
+    bundle: {manifest: {contributes: {shellSlots: [{id: s, slot: top.bar, title: {zh: s, en: s}}]}}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: duplicate-view-id
+    bundle: {manifest: {contributes: {views: [{id: a, title: {zh: a, en: a}}, {id: a, title: {zh: b, en: b}}]}}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: title-not-bilingual
+    bundle: {manifest: {contributes: {views: [{id: a, title: A}]}}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: empty-contributes
+    bundle: {manifest: {contributes: {views: [], themes: [], shellSlots: []}}}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: file-sha256-mismatch
+    bundle: {manifest_files_tampered: entry.js}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: entry.js}
+  - id: file-bytes-mismatch
+    bundle: {manifest_bytes_tampered: entry.js}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: undeclared-extra-file
+    bundle: {files: [entry.js], extra_undeclared: [extra.js]}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: extra.js}
+  - id: declared-missing-file
+    bundle: {files: [entry.js], declared_but_absent: [gone.js]}
+    expect: {status: 400, code: INVALID_BUNDLE, message_contains: gone.js}
+  - id: path-traversal
+    bundle: {extra_entry: '../escape.js'}
+    expect: {status: 400, code: INVALID_BUNDLE, file_outside_written: false}
+  - id: symlink-entry
+    bundle: {extra_symlink: 'link.js -> /etc/passwd'}
+    expect: {status: 400, code: INVALID_BUNDLE}
+  - id: too-many-files
+    bundle: {file_count: 257}
+    expect: {status: 413, code: BUNDLE_TOO_LARGE}
+  - id: too-large
+    bundle: {total_bytes: 16777217}
+    expect: {status: 413, code: BUNDLE_TOO_LARGE}
+  - id: not-main-client
+    uploader: non_main_client_cert
+    expect: {status: 403, code: MAIN_LOCK_VIOLATION}
+  - id: no-client-cert
+    uploader: none
+    expect: {status: 401}
+
+# 来源：上传必带请求头 X-Bundle-Source，取值 prebuilt | client_build；desk.db ui_bundles.source 与 ui.plugin_accepted 的 mode 取它。
+# 缺少或不认得答 400 INVALID_BUNDLE，什么都不存。header_source: none 表示不带这个头；row_source 是 ui_bundles 里这一行的 source。
+source_cases:
+  - id: client-build-recorded
+    header_source: client_build
+    expect: {status: 200, row_source: client_build}
+  - id: source-missing
+    header_source: none
+    expect: {status: 400, code: INVALID_BUNDLE, stored: nothing}
+  - id: source-unknown
+    header_source: source-build
+    expect: {status: 400, code: INVALID_BUNDLE, stored: nothing}
+
+# GET /api/ui/plugins 答 {plugins: [{id, build, base_url, source, stored_at, manifest}]}：上传插件各自的生效构建，按 id 排序，不含内嵌外壳。
+listing_cases:
+  - id: empty-without-uploads
+    expect: {plugins: []}
+  - id: fields-exact
+    setup: {uploaded: [b-plugin, a-plugin]}
+    expect: {order: [a-plugin, b-plugin], every_item_keys: [id, build, base_url, source, stored_at, manifest], manifest_verbatim: true}
+  - id: stored-legacy-build-skipped
+    setup: {data_dir_has_active_build_with_only: ail-ui.json}
+    expect: {desk_starts: true, listed: false, log: {event: ui.plugin_rejected, reason_contains: manifest.json}}
+  - id: build-file-immutable
+    request: 'GET /plugins/<id>/<构建号>/entry.js'
+    expect: {status: 200, cache_control: 'public, max-age=31536000, immutable', unknown_build_status: 404}
+  - id: shell-static-no-cache-on-three-planes
+    request: 'GET /plugins/shell/static/sdk.js'
+    planes: [control, readonly, share]
+    expect: {status: 200, cache_control: no-cache}
+  - id: plugin-static-404-everywhere
+    request: 'GET /plugins/<id>/static/theme.css'
+    planes: [control, readonly, share]
+    expect: {status: 404}
+
+# 外壳装载（frontend.md 第 7 节「外壳装载」）：逐插件隔离，一个出错只在它的区域与诊断列表里显示阶段、码与原文（role="alert"），
+# 外壳与其他插件照常。requests 是装载这个插件发出的全部请求（含动态导入与样式表）。
+# plugin 只写和缺省清单有出入的地方：styles 缺省为空；declares_themes 的 stylesheet 缺省为 theme.css。
+# 样式表只看外壳插入的 <link data-ail-plugin>：plugin_stylesheets 是插件样式、theme_stylesheets 是主题样式，都按在 <head> 里的先后；
+#   路径里的 <构建号> 是当前生效构建，<新构建号> 是 changed{ui} 带来的那个。dom_ops 是这些 <link> 的插入（+）与移除（-），按发生先后。
+# action 里的几步按写的先后做；select_theme 是写偏好 shell/global 的 theme（default 即 "default"）。
+load_cases:
+  - id: host-api-incompatible-zero-requests
+    plugin: {hostApiVersion: '^2.0.0'}
+    expect: {diagnostic: {stage: compatibility, code: PLUGIN_HOST_API_INCOMPATIBLE}, requests: [], others_loaded: true}
+  - id: host-api-newer-minor-incompatible
+    plugin: {hostApiVersion: '^1.2.0'}
+    host_api_version: '1.1.0'
+    expect: {diagnostic: {stage: compatibility, code: PLUGIN_HOST_API_INCOMPATIBLE}, requests: []}
+  - id: host-api-exact-match
+    plugin: {hostApiVersion: '1.1.0'}
+    host_api_version: '1.1.0'
+    expect: {loaded: true}
+  - id: manifest-invalid
+    plugin: {manifest_extra_field: kind}
+    expect: {diagnostic: {stage: manifest, code: PLUGIN_MANIFEST_INVALID}, requests: []}
+  - id: entry-import-fails
+    plugin: {entry_status: 404}
+    expect: {diagnostic: {stage: import, code: PLUGIN_IMPORT_FAILED}, others_loaded: true}
+  - id: entry-throws-at-top-level
+    plugin: {entry_throws: true}
+    expect: {diagnostic: {stage: import, code: PLUGIN_IMPORT_FAILED}}
+  - id: missing-register-export
+    plugin: {exports: {}}
+    expect: {diagnostic: {stage: contract, code: PLUGIN_CONTRACT_MISMATCH}}
+  - id: registration-misses-declared-view
+    plugin: {declares_views: [main, extra], registers_views: [main]}
+    expect: {diagnostic: {stage: register, code: PLUGIN_CONTRACT_MISMATCH}}
+  - id: registration-has-undeclared-view
+    plugin: {declares_views: [main], registers_views: [main, extra]}
+    expect: {diagnostic: {stage: register, code: PLUGIN_CONTRACT_MISMATCH}}
+  - id: world-theme-without-root
+    plugin: {declares_themes: [{id: w, layout: world}], registers_themes: {}}
+    expect: {diagnostic: {stage: register, code: PLUGIN_CONTRACT_MISMATCH}}
+  - id: register-throws
+    plugin: {register_throws: true}
+    expect: {diagnostic: {stage: register, code: PLUGIN_REGISTER_THREW}}
+  - id: render-crash-isolated
+    plugin: {view_render_throws: true}
+    action: {open_view: main}
+    expect: {region_alert: {plugin: '<id>', code: PLUGIN_RENDER_CRASH}, shell_interactive_after: true, other_tabs_intact: true}
+  - id: shared-react-and-sdk-single-instance
+    plugin: {checks_identity_of: [react, react-dom, '@ail/ui-sdk']}
+    expect: {same_module_as_shell: true, via: import_map}
+  - id: failed-build-leaves-nothing
+    plugin: {styles: [style.css], declares_themes: [{id: amber, layout: skin}], entry_status: 404}
+    action: {select_theme: '<id>/amber'}
+    expect:
+      diagnostic: {stage: import, code: PLUGIN_IMPORT_FAILED}
+      requests: ['/plugins/<id>/<构建号>/entry.js']
+      plugin_stylesheets: []
+      theme_stylesheets: []
+      theme_reason_shown: true
+  - id: skin-theme-applies
+    plugin: {styles: [style.css], declares_themes: [{id: amber, layout: skin}]}
+    action: {select_theme: '<id>/amber'}
+    expect:
+      before_action: {plugin_stylesheets: ['/plugins/<id>/<构建号>/style.css'], theme_stylesheets: []}
+      after_action: {plugin_stylesheets: ['/plugins/<id>/<构建号>/style.css'], theme_stylesheets: ['/plugins/<id>/<构建号>/theme.css'], theme_is_last_in_head: true, layout: official}
+  - id: theme-switch-inserts-before-removing
+    plugin: {declares_themes: [{id: a, layout: skin, stylesheet: a.css}, {id: b, layout: skin, stylesheet: b.css}]}
+    action: {select_theme: ['<id>/a', '<id>/b', default]}
+    expect: {dom_ops: ['+ a.css', '+ b.css', '- a.css', '- b.css'], theme_stylesheets: []}
+  - id: new-build-swaps-in-one-update
+    plugin: {styles: [style.css], declares_themes: [{id: amber, layout: skin}]}
+    action: {select_theme: '<id>/amber', open_view: main, changed_ui_with_new_build: true}
+    expect:
+      while_new_build_loading: {plugin_stylesheets: ['/plugins/<id>/<构建号>/style.css'], open_tab_renders: old_build}
+      after: {plugin_stylesheets: ['/plugins/<id>/<新构建号>/style.css'], theme_stylesheets: ['/plugins/<id>/<新构建号>/theme.css'], open_tab_renders: new_build}
+      dom_ops_after_load: ['+ <新构建号>/style.css', '- <构建号>/style.css', '+ <新构建号>/theme.css', '- <构建号>/theme.css']
+  - id: new-build-failure-unloads-old
+    plugin: {styles: [style.css]}
+    action: {open_view: main, changed_ui_with_new_build: {entry_status: 404}}
+    expect: {diagnostic: {stage: import, code: PLUGIN_IMPORT_FAILED, build: '<新构建号>'}, plugin_stylesheets: [], open_tab_alert: PLUGIN_IMPORT_FAILED}
+  - id: plugin-removed-from-list
+    plugin: {styles: [style.css], declares_themes: [{id: amber, layout: skin}]}
+    action: {select_theme: '<id>/amber', changed_ui_removes_plugin: true}
+    expect: {plugin_stylesheets: [], theme_stylesheets: [], theme_reason_shown: true, layout: official}
+  - id: region-mounted-twice
+    plugin: {declares_themes: [{id: w, layout: world}], root_renders: [CenterRegion, CenterRegion]}
+    action: {select_theme: '<id>/w'}
+    expect: {region_alert: {plugin: '<id>', code: PLUGIN_RENDER_CRASH}, regions_reachable_by_keyboard: true}
+  - id: readonly-default-theme
+    access_mode: readonly
+    plugin: {styles: [style.css], declares_themes: [{id: amber, layout: skin}]}
+    expect: {loaded: true, plugin_stylesheets: ['/plugins/<id>/<构建号>/style.css'], theme_stylesheets: [], requests_to_state: 0}
+  - id: readonly-plugin-state-read-only
+    access_mode: readonly
+    plugin: {reads_plugin_state: {key: prefs, initial: {n: 1}}}
+    expect: {plugin_state: {status: ready, value: {n: 1}, save: null}, requests_to_state: 0}
