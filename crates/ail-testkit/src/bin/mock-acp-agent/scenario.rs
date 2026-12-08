@@ -119,8 +119,7 @@ fn config_options(scenario: &Value) -> Fallible<Vec<Value>> {
 
 impl Agent {
     fn record(&mut self, frame: &Value) -> Fallible<()> {
-        writeln!(self.wire, "{frame}")?;
-        self.wire.flush()?;
+        self.wire.write_all(format!("{frame}\n").as_bytes())?;
         Ok(())
     }
 

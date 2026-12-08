@@ -603,11 +603,14 @@ impl AcpSession {
         let exit = timeout(EXIT_AFTER_DISCONNECT, self.peer.adapter.wait_exit()).await;
         let output_tail = self.peer.adapter.output_tail().await;
         match exit {
-            Ok(exit) => HarnessError::TurnFailed {
-                reason: "process_exited".to_string(),
-                exit_code: exit.code,
-                signal: exit.signal,
-                output_tail,
+            Ok(exit) => match self.close_tree().await {
+                Ok(_) => HarnessError::TurnFailed {
+                    reason: "process_exited".to_string(),
+                    exit_code: exit.code,
+                    signal: exit.signal,
+                    output_tail,
+                },
+                Err(error) => error,
             },
             Err(_) => HarnessError::TurnFailed {
                 reason: "connection_lost".to_string(),

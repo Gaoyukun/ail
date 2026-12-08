@@ -71,7 +71,7 @@ fn x_2_store_open_logs_db_opened_and_migrated() {
     assert_eq!(migrated.len(), 4);
     for record in &migrated {
         assert_event_contract(record, "store.migrated");
-        let latest = if text(record, "db") == "desk" { 3 } else { 1 };
+        let latest = if text(record, "db") == "desk" { 4 } else { 1 };
         assert_eq!(
             (record["from"].clone(), record["to"].clone()),
             (json!(0), json!(latest))

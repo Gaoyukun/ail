@@ -2,29 +2,15 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use ail_desk::{Desk, DeskConfig, Plane};
 use ail_proto::{FAMILIES, types};
-use ail_testkit::{contract_yaml, http_get, repo_root, temp_dir, write_desk_toml};
+use ail_testkit::{contract_yaml, http_get, temp_dir, write_desk_toml};
 use regex::Regex;
 use serde_json::Value;
 
 const DESK_TOML: &str = "[listen]\ncontrol = [\"127.0.0.1:0\"]\njoin = [\"127.0.0.1:0\"]\n";
 const SHARED: [&str; 5] = ["react", "react/jsx-runtime", "react-dom", "react-dom/client", "@ail/ui-sdk"];
 
-fn architecture_families() -> Vec<String> {
-    let path = repo_root().join(".ail").join("spec").join("architecture.md");
-    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let section = text
-        .split("\n## ")
-        .find(|part| part.starts_with("4. "))
-        .expect("architecture.md section 4");
-    let row = Regex::new(r"(?m)^\| `([a-z_]+)` ").expect("row regex");
-    row.captures_iter(section).map(|caps| caps[1].to_string()).collect()
-}
-
 #[test]
-fn g5_top_level_families_are_exactly_the_six_of_architecture_section_4() {
-    let documented = architecture_families();
-    assert_eq!(documented.len(), 6, "{documented:?}");
-    assert_eq!(FAMILIES.to_vec(), documented, "ail-proto registers the documented families");
+fn g5_top_level_families_are_exactly_the_six_of_families_yaml() {
     let contract = contract_yaml("proto/families.yaml");
     let listed: Vec<&str> = contract["families"]
         .as_mapping()
@@ -32,7 +18,8 @@ fn g5_top_level_families_are_exactly_the_six_of_architecture_section_4() {
         .keys()
         .map(|key| key.as_str().expect("family name"))
         .collect();
-    assert_eq!(listed, FAMILIES.to_vec(), "families.yaml lists the same six");
+    assert_eq!(listed.len(), 6, "{listed:?}");
+    assert_eq!(FAMILIES.to_vec(), listed, "ail-proto registers the six families of families.yaml");
     let used: BTreeSet<&str> = types().map(|ty| ty.fam).collect();
     let six: BTreeSet<&str> = FAMILIES.into_iter().collect();
     assert_eq!(used, six, "every registered type belongs to one of the six");

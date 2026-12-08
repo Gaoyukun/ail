@@ -333,13 +333,19 @@ async fn x_3_a_bad_page_frame_ends_the_page_ahead_of_pending_output() {
     }
     page.control(json!({ "t": "scroll" })).await;
     tokio::time::sleep(QUIET).await;
+    feed(&link, &terminal, b"TAIL");
     page.until_closed("a page that sent a bad frame").await;
     let error = page.event("error").expect("the page is told why it ends");
     assert_eq!(error["code"], json!("INVALID_ARGUMENT"), "{error}");
     assert!(
-        page.event("skipped").is_none(),
-        "the error ends the page before the writer catches up with the history: {:?}",
+        !page.saw("TAIL"),
+        "the error ends the page before output that arrives after the bad frame: {:?}",
         page.events
+    );
+    assert!(
+        page.output.len() < STALLED_CHUNKS * CHUNK,
+        "the error drops the output still pending; the page got {} bytes",
+        page.output.len()
     );
     assert!(find(&list(&desk).await, &terminal).is_some(), "a bad page frame leaves the terminal open");
     desk.shutdown().await.expect("shut down the desk");

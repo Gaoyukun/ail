@@ -56,7 +56,7 @@ describe("f_9_recall", () => {
     await bench.find("[data-report-item='r_1']");
     bench.step(() => bench.fake.hash.visit("#view=report&report_id=r_1"));
     await bench.find("[data-report-item='r_1'] [data-mark='shown']");
-    expect(need(bench.container, "header").textContent).toContain("3 个入口 · 1 个显示中");
+    expect(need(bench.container, "[data-reports-panel]").textContent).toContain("3 个入口 · 1 个显示中");
     const section = (name: string) => [...bench.container.querySelectorAll(`[data-recall-section='${name}'] [data-report-item]`)].map((row) => row.getAttribute("data-report-item"));
     expect(section("waiting")).toEqual(["r_1"]);
     expect(section("presentations")).toEqual(["r_2"]);
