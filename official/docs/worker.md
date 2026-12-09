@@ -48,7 +48,7 @@
 
 - `state`：`done` 这一步做完了；`blocked` 外部条件挡住了，要编排者或用户处理，必须带 `reason`；`waiting` 在等已推送的 Review Report 的回答；`progress` 还有工作在继续（在等后台任务、调用或派出的工作流），要按时间等时加 `wake_after_s`（秒），不超过 1800，超了报告被退回。两种情况引擎把 `progress` 改判为 `blocked` 并上抛：连续两轮定时唤醒都没调用任何工具，第二轮的 `progress`；本会话带 `wake_after_s` 的 `progress` 累计超过 8 次，第 9 次。等后台任务就看它的输出，卡住了就处理或报 `blocked`，不要一直定时空等。
 - `summary` 必填，不超过 100 字，照用户读到时的样子写结果，不写过程话。
-- `verdict` 只在评审节点的 `done` 里写：`pass` 或 `revise`；`revise` 必须带 `reason`，写必须修改的意见。
+- `verdict` 只在评审节点的 `done` 里写：`pass` 或 `revise`；`revise` 必须带 `reason`，写必须修改的意见。评审节点可同时填 `blocking_count`（非负整数，必须修改的阻塞条数；为 `0` 时自动按 `pass` 放行）。
 - `next` 只在 `Story` 最后一个节点的 `done` 里写：要交给 Router 接着办的事。
 - `task_id`：新建或接手了任务记录时写它的 id；工作流还没有任务时，第一份带 `task_id` 的报告把任务绑到工作流，之后不能换。
 - 不写别的键；引擎按块校验，不合规的报告退回一次，你在下一轮补报；补报再不合规，节点即失败。

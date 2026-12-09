@@ -303,3 +303,32 @@ async fn e08_9_message_already_ending_in_a_newline_gets_no_second_one() {
         Some(json!({"state": "done", "summary": "checked"}))
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn e08_9_short_polite_signoff_after_valid_ail_report_fence_is_accepted() {
+    let fence = "```ail-report\n{\"state\":\"done\",\"verdict\":\"pass\",\"summary\":\"LGTM\"}\n```";
+    let (outcome, _) = run(vec![message(&format!(
+        "Review complete, no blocking issues.\n\n{fence}\n\nPlease take a look.\n"
+    ))])
+    .await;
+
+    assert_eq!(
+        outcome.report,
+        Some(json!({"state": "done", "verdict": "pass", "summary": "LGTM"}))
+    );
+    assert_eq!(
+        shown(&outcome),
+        [
+            (
+                ChatBlockKind::AssistantMessage,
+                "Review complete, no blocking issues.",
+                &json!({"text": "Review complete, no blocking issues.\n\nPlease take a look."})
+            ),
+            (
+                ChatBlockKind::SystemInfo,
+                "ail-report: done",
+                &json!({"text": fence})
+            ),
+        ]
+    );
+}

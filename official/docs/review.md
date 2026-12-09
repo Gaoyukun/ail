@@ -18,7 +18,7 @@
 
 - 没有剩余的必须修改：报告 `done`，`verdict` 写 `pass`。收尾是 `git_archive` 时，引擎在你通过时记下 worktree 的提交；worktree 有没提交的文件会被拒（`WORKTREE_DIRTY`），这时报告 `revise` 请作者提交或清掉。
 - 有必须修改：报告 `done`，`verdict` 写 `revise`，`reason` 写全部必须修改（不超过 8 KB，长的写进草稿目录的文件，`reason` 里写结论和文件的机器与路径），建议附在后面并标明不阻塞。引擎把 `reason` 交回作者。
-- `summary` 写结论和必须修改的条数。
+- `summary` 写结论和必须修改的条数；`blocking_count` 填必须修改的阻塞条数（0 表示仅剩非阻塞建议，不得挡通过）。
 - 工作流是 `Story`、你是链上最后一个节点、任务记录「现状」里有「交接」一段时，通过的那份报告把它写进 `next`，交给 Router 接着办。
 - 无法评审（材料缺失、环境坏了）时报告 `blocked`，`reason` 写清卡在哪。
 

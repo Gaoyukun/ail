@@ -7,6 +7,8 @@ use tokio::time::Instant;
 
 use crate::adapter::{ConfigChoice, ConfigKnob, ConfigOption, TurnEvent, TurnEventKind, TurnEvents};
 
+use super::reply;
+
 pub(crate) struct Wire {
     session: String,
     instance: String,
@@ -22,8 +24,15 @@ struct State {
     config: Option<Vec<ConfigOption>>,
 }
 
+pub(crate) struct WatchdogSnapshot {
+    pub last_activity: Instant,
+    pub tools_active: bool,
+    pub report_ready: bool,
+}
+
 pub(crate) struct TurnWire {
     started: Instant,
+    pub last_activity: Instant,
     events: Arc<TurnEvents>,
     pub raw: String,
     message_closed: bool,
@@ -110,6 +119,7 @@ impl Wire {
         let replay = std::mem::take(&mut state.replay);
         let turn = TurnWire {
             started,
+            last_activity: started,
             events,
             raw: String::new(),
             message_closed: false,
@@ -135,6 +145,16 @@ impl Wire {
         self.state().turn.as_ref().map_or(0, |turn| turn.progress)
     }
 
+    pub fn watchdog(&self) -> Option<WatchdogSnapshot> {
+        let state = self.state();
+        let turn = state.turn.as_ref()?;
+        Some(WatchdogSnapshot {
+            last_activity: turn.last_activity,
+            tools_active: !turn.tools.is_empty(),
+            report_ready: reply::has_valid_report(&turn.raw),
+        })
+    }
+
     pub fn take_config(&self) -> Option<Vec<ConfigOption>> {
         self.state().config.take()
     }
@@ -143,6 +163,7 @@ impl Wire {
         let mut state = self.state();
         match state.turn.as_mut() {
             Some(turn) => {
+                turn.last_activity = Instant::now();
                 turn.permission_rejected |= rejected;
                 turn.emit(TurnEventKind::PermissionHandled { request, option_id });
             }
@@ -202,6 +223,7 @@ impl Wire {
             }
             return Ok(());
         };
+        turn.last_activity = Instant::now();
         match kind {
             "agent_message_chunk" | "agent_thought_chunk" => {
                 let Some(text) = update

@@ -73,6 +73,83 @@ impl CliGit {
         self.text(dir, &["--no-optional-locks", "status", "--porcelain"])
     }
 
+    fn submodule_gitlinks(&self, checkout: &Path) -> Result<Vec<(String, String)>, GitError> {
+        if !checkout.join(".gitmodules").is_file() {
+            return Ok(Vec::new());
+        }
+        let cfg = self.output(&GitCall::new(
+            Some(checkout),
+            &["config", "--file", ".gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
+        ))?;
+        if cfg.code != Some(0) || cfg.stdout.is_empty() {
+            return Ok(Vec::new());
+        }
+        let text = String::from_utf8_lossy(&cfg.stdout);
+        let sub_paths: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.split_once(' ').map(|(_, path)| path.trim()))
+            .filter(|path| !path.is_empty())
+            .collect();
+        if sub_paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = vec!["ls-tree", "-z", "HEAD", "--"];
+        args.extend(sub_paths);
+        let ls = self.output(&GitCall::new(Some(checkout), &args))?;
+        if ls.code != Some(0) {
+            return Ok(Vec::new());
+        }
+        let mut links = Vec::new();
+        for record in ls.stdout.split(|b| *b == 0).filter(|r| !r.is_empty()) {
+            let rec = String::from_utf8_lossy(record);
+            let Some((meta, path)) = rec.split_once('\t') else {
+                continue;
+            };
+            let mut parts = meta.split_whitespace();
+            if let (Some("160000"), Some("commit"), Some(sha)) = (parts.next(), parts.next(), parts.next()) {
+                links.push((path.to_string(), sha.to_string()));
+            }
+        }
+        Ok(links)
+    }
+
+    fn attach_submodules(&self, main_repo: &Path, wt_path: &Path) -> Result<(), GitError> {
+        for (sub_path, sha) in self.submodule_gitlinks(wt_path)? {
+            let main_sub = main_repo.join(&sub_path);
+            let wt_sub = wt_path.join(&sub_path);
+            if !main_sub.join(".git").exists() || wt_sub.join(".git").exists() {
+                continue;
+            }
+            self.git(Some(&main_sub), &["worktree", "add", "--quiet", "--detach", utf8(&wt_sub)?, &sha])?;
+            self.attach_submodules(&main_sub, &wt_sub)?;
+        }
+        Ok(())
+    }
+
+    fn detach_submodules(&self, main_repo: &Path, wt_path: &Path) -> Result<(), GitError> {
+        if !wt_path.join(".gitmodules").is_file() {
+            return Ok(());
+        }
+        for (sub_path, _) in self.submodule_gitlinks(wt_path)? {
+            let main_sub = main_repo.join(&sub_path);
+            let wt_sub = wt_path.join(&sub_path);
+            if !main_sub.join(".git").exists() {
+                continue;
+            }
+            if wt_sub.exists() {
+                self.detach_submodules(&main_sub, &wt_sub)?;
+                if wt_sub.join(".git").exists() {
+                    let _ = self.output(&GitCall::new(
+                        Some(&main_sub),
+                        &["worktree", "remove", "--force", utf8(&wt_sub)?],
+                    ));
+                }
+            }
+            let _ = self.output(&GitCall::new(Some(&main_sub), &["worktree", "prune"]));
+        }
+        Ok(())
+    }
+
     fn commit_of(&self, dir: &Path, rev: &str) -> Result<String, GitError> {
         self.verify(dir, &format!("{rev}^{{commit}}"))?
             .ok_or_else(|| GitError::new(NOT_FOUND, format!("{rev} names no commit in {}", dir.display())))
@@ -167,6 +244,7 @@ impl CliGit {
 
     fn remove(&self, repo: &Path, path: &Path, branch: &str) -> Result<(), GitError> {
         if path.exists() {
+            self.detach_submodules(repo, path)?;
             self.git(Some(repo), &["worktree", "remove", "--force", utf8(path)?])?;
         } else {
             self.git(Some(repo), &["worktree", "prune"])?;
@@ -178,14 +256,32 @@ impl CliGit {
                 .next()
                 .is_none()
         {
-            fs::remove_dir(group)
-                .map_err(|err| GitError::new(GIT_FAILED, format!("cannot remove {}: {err}", group.display())))?;
+            remove_empty_group(group)?;
         }
         if self.verify(repo, &format!("refs/heads/{branch}"))?.is_some() {
             self.git(Some(repo), &["branch", "-D", branch])?;
         }
         Ok(())
     }
+}
+
+fn remove_empty_group(group: &Path) -> Result<(), GitError> {
+    for attempt in 0..4 {
+        match fs::remove_dir(group) {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied && attempt < 3 => {
+                std::thread::sleep(std::time::Duration::from_millis(50 << attempt));
+            }
+            Err(err) => {
+                return Err(GitError::new(
+                    GIT_FAILED,
+                    format!("cannot remove {}: {err}", group.display()),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Default for CliGit {
@@ -378,6 +474,7 @@ impl GitOps for CliGit {
             return Ok(Worktree { path, branch, base: fork });
         }
         self.git(Some(repo), &["worktree", "add", "--quiet", "-b", &branch, utf8(&path)?, &base])?;
+        self.attach_submodules(repo, &path)?;
         Ok(Worktree { path, branch, base })
     }
 

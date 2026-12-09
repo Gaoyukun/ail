@@ -391,3 +391,23 @@ pub(crate) fn review_answered(ctx: &Ctx<'_>, session_id: &str) -> Result<(), Eng
     }
     Ok(())
 }
+
+pub(crate) fn orchestrator_fast_hold(ctx: &Ctx<'_>, at: &At<'_>) -> Result<bool, EngineError> {
+    if role_class(ctx, at.workflow_id)? == "worker" {
+        return Ok(false);
+    }
+    let catalog = dispatch::catalog(ctx)?;
+    let (template, index) = place(ctx, &catalog, at.workflow_id, at.node_id)?;
+    let node = &template.chain[index];
+    if node.rollback_to.is_some() {
+        return Ok(false);
+    }
+    let Some(review_node) = template.chain.get(index + 1) else {
+        return Ok(false);
+    };
+    if node_session(ctx, at.workflow_id, &review_node.node)?.is_none() {
+        return Ok(false);
+    }
+    Ok(open_children(ctx, at.workflow_id, false)?.is_empty()
+        && !open_children(ctx, at.workflow_id, true)?.is_empty())
+}

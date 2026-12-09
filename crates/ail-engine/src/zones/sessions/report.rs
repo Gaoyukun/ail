@@ -1,17 +1,17 @@
 use ail_config::valid_name;
 use rusqlite::{OptionalExtension, params};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::engine::Ctx;
 use crate::error::EngineError;
 use crate::zones::orchestration::{self, At, Move};
 use crate::zones::worktree;
 
-use super::row::SessionRow;
+use super::row::{SessionRow, record, refs};
 use super::task_state::ReportState;
 use super::{CONFLICTING_REPORT_STATE, INVALID_REPORT, Note, PLAYBOOK_TOPOLOGY_FROZEN, WAITING_WITHOUT_REVIEW_REPORT};
 
-const REPORT_KEYS: [&str; 7] = [
+const REPORT_KEYS: [&str; 8] = [
     "state",
     "summary",
     "verdict",
@@ -19,6 +19,7 @@ const REPORT_KEYS: [&str; 7] = [
     "next",
     "wake_after_s",
     "task_id",
+    "blocking_count",
 ];
 
 const STATES: [&str; 4] = ["done", "blocked", "progress", "waiting"];
@@ -109,12 +110,25 @@ pub(super) fn check_report(ctx: &Ctx<'_>, s: &SessionRow, report: Option<&Value>
     if let Some(next) = &next {
         orchestration::fits_event("next", next).map_err(invalid)?;
     }
-    let verdict = match report.get("verdict") {
+    let raw_verdict = match report.get("verdict") {
         None => None,
         Some(Value::String(verdict)) if state == "done" => Some(verdict.as_str()),
         Some(Value::String(_)) => return Err(invalid(format!("verdict goes only with state done, not {state:?}"))),
         Some(other) => return Err(invalid(format!("verdict {other} is not a string"))),
     };
+    let blocking_count = match report.get("blocking_count") {
+        None => None,
+        Some(_) if raw_verdict.is_none() => {
+            return Err(invalid("blocking_count goes only with a review verdict on state done".to_string()));
+        }
+        Some(Value::Number(num)) => match num.as_u64() {
+            Some(count) => Some(count),
+            None => return Err(invalid(format!("blocking_count {num} is not a non-negative whole number"))),
+        },
+        Some(other) => return Err(invalid(format!("blocking_count {other} is not a non-negative whole number"))),
+    };
+    let auto_pass = raw_verdict == Some("revise") && blocking_count == Some(0);
+    let verdict = if auto_pass { Some("pass") } else { raw_verdict };
     let wake_at = wake_after(ctx.clock.now_ms(), state, report.get("wake_after_s"))?;
     let review = review_waiting(ctx, s)?;
     if let Some(review) = review.as_deref().filter(|_| state != "waiting") {
@@ -128,11 +142,33 @@ pub(super) fn check_report(ctx: &Ctx<'_>, s: &SessionRow, report: Option<&Value>
     }
     match state {
         "done" => {
+            if next.is_none() && raw_verdict.is_none() && orchestration::orchestrator_fast_hold(ctx, &at(s))? {
+                record(
+                    ctx,
+                    "workflow.orchestrator_fast_hold",
+                    refs(s),
+                    &format!(
+                        "orchestrator session {} fast-held without re-entering review because all open children are already verified",
+                        s.id
+                    ),
+                    json!({ "summary": summary }),
+                )?;
+                return Ok(Verdict::Progress { wake_at: None });
+            }
             let step = orchestration::check_done(ctx, &at(s), verdict, text("reason"), summary)?;
             if next.is_some() && !matches!(step, Move::Exit { .. }) {
                 return Err(invalid(
                     "next goes only with the report that finishes the chain; this one moves on inside it".to_string(),
                 ));
+            }
+            if auto_pass {
+                record(
+                    ctx,
+                    "workflow.review_auto_passed",
+                    refs(s),
+                    &format!("review session {} auto-passed revise report with zero blocking items", s.id),
+                    json!({ "blocking_count": blocking_count, "reason": text("reason") }),
+                )?;
             }
             Ok(Verdict::Done(step, next))
         }
