@@ -69,11 +69,11 @@ pub(crate) fn run_effect(hub: &Arc<Hub>, id: String, client: String, effect: Wor
 
 pub(crate) async fn inspect_turn(
     hub: &Arc<Hub>,
-    client: &str,
     turn_id: &str,
     inspect: TurnInspect,
 ) -> Result<Inspection, InspectFailure> {
     let TurnInspect {
+        client,
         worktree_id,
         project,
         name,
@@ -85,7 +85,7 @@ pub(crate) async fn inspect_turn(
         name: name.clone(),
         base,
     };
-    match perform(hub, inspect_effect_id(turn_id), client.to_string(), effect).await {
+    match perform(hub, inspect_effect_id(turn_id), client, effect).await {
         Ok(Performed::Inspected(inspected)) => Ok(Inspection {
             head: inspected.head,
             clean: inspected.clean,

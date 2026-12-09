@@ -337,7 +337,7 @@ fn router_session(ctx: &Ctx<'_>, notes: &mut Vec<Note>, effects: &mut Vec<Effect
     let binding = catalog
         .resolve_binding(&project, &role_ref)
         .map_err(|err| EngineError::new(&err.code, err.message))?;
-    let client = dispatch::project_session_client(ctx, &project, &role_ref, binding.client_name)?;
+    let client = dispatch::router_session_client(ctx, &project, &role_ref, binding.client_name)?;
     let opening = opening_of(
         ctx,
         NewSession {
@@ -371,7 +371,7 @@ pub(super) fn router_rebuild(ctx: &Ctx<'_>) -> Result<Outcome, EngineError> {
     let binding = catalog
         .resolve_binding(&project, &role_ref)
         .map_err(|err| EngineError::new(&err.code, err.message))?;
-    let client = dispatch::project_session_client(ctx, &project, &role_ref, binding.client_name)?;
+    let client = dispatch::router_session_client(ctx, &project, &role_ref, binding.client_name)?;
     let settings = Settings {
         mode: None,
         model: binding.model.clone(),

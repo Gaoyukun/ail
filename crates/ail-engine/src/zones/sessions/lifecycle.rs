@@ -160,6 +160,10 @@ pub(crate) fn open_placed(
             return Err(EngineError::new(UNKNOWN_PROJECT, format!("no project named {project}")));
         }
     }
+    let local_project = match &opening.project {
+        Some(project) if project_on_client(ctx, project, &opening.client)? => Some(project.clone()),
+        _ => None,
+    };
     let id = new_id(ctx, "sessions", "s")?;
     let names: Vec<String> = opening.permissions.iter().map(|p| p.name().to_string()).collect();
     let (harness, harness_def, interactive, settings, plugin) = match opening.launch {
@@ -235,7 +239,7 @@ pub(crate) fn open_placed(
             session_id: id.clone(),
             harness: harness_def,
             settings,
-            project: opening.project,
+            project: local_project,
             cwd: placement.cwd,
             permissions: names,
             machines,
@@ -340,8 +344,18 @@ pub(super) struct ReopenLocation {
     pub(super) former_cwd: Option<String>,
 }
 
+pub(super) fn project_on_client(ctx: &Ctx<'_>, project: &str, client: &str) -> Result<bool, EngineError> {
+    let home: Option<String> = ctx
+        .tx
+        .query_row("SELECT client FROM projects WHERE name = ?1", params![project], |row| row.get(0))
+        .optional()?;
+    Ok(home.as_deref() == Some(client))
+}
+
 pub(super) fn reopen_location(ctx: &Ctx<'_>, s: &SessionRow, stored_cwd: String) -> Result<ReopenLocation, EngineError> {
-    if let Some(project) = &s.project {
+    if let Some(project) = &s.project
+        && project_on_client(ctx, project, &s.client)?
+    {
         return Ok(ReopenLocation {
             project: Some(project.clone()),
             cwd: None,
@@ -358,11 +372,13 @@ pub(super) fn reopen_location(ctx: &Ctx<'_>, s: &SessionRow, stored_cwd: String)
             let project: String = ctx
                 .tx
                 .query_row("SELECT project FROM workflows WHERE id = ?1", params![workflow_id], |row| row.get(0))?;
-            return Ok(ReopenLocation {
-                project: Some(project),
-                cwd: None,
-                former_cwd: Some(stored_cwd),
-            });
+            if project_on_client(ctx, &project, &s.client)? {
+                return Ok(ReopenLocation {
+                    project: Some(project),
+                    cwd: None,
+                    former_cwd: Some(stored_cwd),
+                });
+            }
         }
     }
     Ok(ReopenLocation {

@@ -254,6 +254,7 @@ pub struct TurnFailure {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnInspect {
+    pub client: String,
     pub worktree_id: i64,
     pub project: String,
     pub name: String,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use ail_config::{
     CONFIG_INVALID, Catalog, ChainNode, ClosingMode, Executor, Graph, Role, RoleClass, ScriptMode, TemplateRef,
-    UNKNOWN_PROJECT, UNKNOWN_ROLE, UNKNOWN_TEMPLATE, WorkflowTemplate, valid_name,
+    UNKNOWN_CLIENT, UNKNOWN_PROJECT, UNKNOWN_ROLE, UNKNOWN_TEMPLATE, WorkflowTemplate, valid_name,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use crate::error::{AUTHZ_DENIED, EngineError, INVALID_ARGUMENT, NOT_FOUND};
 use crate::zones::sessions::{
     Launch, Note, Opening, Owner, PluginCopy, Refs, Settings, StartBy, acp_launch, new_id, open_placed, post, record,
 };
-use crate::zones::tools::machines::Placement;
+use crate::zones::tools::machines::{MachineDir, Placement};
 
 const SNAPSHOT_HEX: usize = 16;
 const ENGINE: &str = "engine";
@@ -278,6 +278,35 @@ fn node_launch<'c>(
 pub(crate) fn project_session_client(
     ctx: &Ctx<'_>,
     project: &str,
+    _role: &TemplateRef,
+    bound: Option<String>,
+) -> Result<String, EngineError> {
+    let home: String = ctx
+        .tx
+        .query_row("SELECT client FROM projects WHERE name = ?1", params![project], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| EngineError::new(UNKNOWN_PROJECT, format!("no project named {project}")))?;
+    match bound {
+        Some(bound) if bound != home => {
+            let state: Option<String> = ctx
+                .tx
+                .query_row("SELECT state FROM clients WHERE name = ?1", params![bound], |row| row.get(0))
+                .optional()?;
+            if state.is_none_or(|s| s == "left") {
+                return Err(EngineError::new(
+                    UNKNOWN_CLIENT,
+                    format!("no joined client named {bound}"),
+                ));
+            }
+            Ok(bound)
+        }
+        _ => Ok(home),
+    }
+}
+
+pub(super) fn router_session_client(
+    ctx: &Ctx<'_>,
+    project: &str,
     role: &TemplateRef,
     bound: Option<String>,
 ) -> Result<String, EngineError> {
@@ -291,7 +320,7 @@ pub(crate) fn project_session_client(
             INVALID_ARGUMENT,
             format!(
                 "role {role} is bound to client {bound}, but it works in project {project}, whose client is {home}; \
-                 sessions in a project run only on the project's client"
+                 the Router runs only on the main repository's client"
             ),
         )),
         _ => Ok(home),
@@ -469,6 +498,29 @@ pub(super) fn start(
     Ok(session_id)
 }
 
+fn remote_machines(ctx: &Ctx<'_>, client: &str, home: &str, worktree: Option<&str>) -> Option<Vec<MachineDir>> {
+    let worktree = worktree?;
+    if !ctx.online.iter().any(|machine| machine.name == home) {
+        return None;
+    }
+    Some(
+        ctx.online
+            .iter()
+            .filter(|machine| machine.name != client)
+            .map(|machine| {
+                if machine.name == home {
+                    MachineDir {
+                        name: machine.name.clone(),
+                        cwd: worktree.to_string(),
+                    }
+                } else {
+                    machine.clone()
+                }
+            })
+            .collect(),
+    )
+}
+
 pub(super) fn open_node(
     ctx: &Ctx<'_>,
     notes: &mut Vec<Note>,
@@ -495,9 +547,20 @@ pub(super) fn open_node(
         )
     })?;
     let Runnable { node, role, launch, client } = node_launch(ctx, &catalog, &project, node)?;
-    project_client(ctx, &project)?;
+    let home = project_client(ctx, &project)?;
     let model = matches!(launch, Launch::Acp { .. });
     let cwd = closing::node_dir(ctx, workflow_id)?;
+    let placement = if client == home {
+        Placement {
+            cwd: cwd.clone(),
+            machines: None,
+        }
+    } else {
+        Placement {
+            cwd: None,
+            machines: remote_machines(ctx, &client, &home, cwd.as_deref()),
+        }
+    };
     let (session_id, effect) = open_placed(
         ctx,
         notes,
@@ -513,7 +576,7 @@ pub(super) fn open_node(
             project: cwd.is_none().then_some(project),
             goal_id: Some(goal_id),
         },
-        Placement { cwd, machines: None },
+        placement,
     )?;
     effects.push(effect);
     if model {

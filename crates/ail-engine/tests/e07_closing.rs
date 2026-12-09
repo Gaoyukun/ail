@@ -427,6 +427,7 @@ async fn e07_2_closing_prepares_the_worktree_verifies_and_lands_one_squash() {
         .await;
     assert_eq!(cwds, [[json!("implement"), json!(path)], [json!("review"), json!(path)]]);
     let due = TurnInspect {
+        client: "c2".to_string(),
         worktree_id: worktree,
         project: "app".to_string(),
         name: TASK.to_string(),

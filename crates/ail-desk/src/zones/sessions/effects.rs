@@ -316,7 +316,7 @@ pub(crate) fn run_effect(hub: &Arc<Hub>, id: String, client: String, effect: Ses
                 let command = match result.and_then(|msg| msg.parse::<wire::TurnEnd>()) {
                     Ok(end) => {
                         let inspected = match inspect {
-                            Some(inspect) => Some(inspect_turn(&task, &client, &turn_id, inspect).await),
+                            Some(inspect) => Some(inspect_turn(&task, &turn_id, inspect).await),
                             None => None,
                         };
                         SessionsCommand::TurnEnded {
