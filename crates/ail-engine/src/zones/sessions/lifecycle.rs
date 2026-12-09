@@ -383,7 +383,7 @@ pub(super) fn reopen_location(ctx: &Ctx<'_>, s: &SessionRow, stored_cwd: String)
     }
     Ok(ReopenLocation {
         project: None,
-        cwd: Some(stored_cwd),
+        cwd: (!stored_cwd.is_empty()).then_some(stored_cwd),
         former_cwd: None,
     })
 }

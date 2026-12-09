@@ -25,6 +25,7 @@ pub(crate) const DESK: Schema = Schema {
         include_str!("migrations/desk/0003.sql"),
         include_str!("migrations/desk/0004.sql"),
         include_str!("migrations/desk/0005.sql"),
+        include_str!("migrations/desk/0006.sql"),
     ],
 };
 

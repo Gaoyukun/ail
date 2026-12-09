@@ -21,7 +21,7 @@ use crate::error::{AUTHZ_DENIED, EngineError, INVALID_ARGUMENT, NOT_FOUND};
 use crate::zones::sessions::{
     Launch, Note, Opening, Owner, PluginCopy, Refs, Settings, StartBy, acp_launch, new_id, open_placed, post, record,
 };
-use crate::zones::tools::machines::{MachineDir, Placement};
+use crate::zones::tools::machines::{MachineDir, Placement, others};
 
 const SNAPSHOT_HEX: usize = 16;
 const ENGINE: &str = "engine";
@@ -1069,4 +1069,34 @@ pub(super) fn dispatch_module_owner(ctx: &Ctx<'_>, caller: &Caller, request: &Mo
         replace::hand_over(ctx, &mut notes, swap, &workflow_id)?;
     }
     dispatched(ctx, notes, effects, caller, workflow_id, None, template.budget_exempt)
+}
+
+pub(crate) fn session_client_placement(
+    ctx: &Ctx<'_>,
+    workflow_id: &str,
+    client: &str,
+) -> Result<(Option<String>, String, Vec<MachineDir>), EngineError> {
+    let project: String = ctx
+        .tx
+        .query_row("SELECT project FROM workflows WHERE id = ?1", params![workflow_id], |row| row.get(0))?;
+    let home = project_client(ctx, &project)?;
+    let cwd = closing::node_dir(ctx, workflow_id)?;
+    let (local_project, stored_cwd, placement) = if client == home {
+        (
+            cwd.is_none().then_some(project),
+            cwd.clone().unwrap_or_default(),
+            Placement { cwd, machines: None },
+        )
+    } else {
+        (
+            None,
+            String::new(),
+            Placement {
+                cwd: None,
+                machines: remote_machines(ctx, client, &home, cwd.as_deref()),
+            },
+        )
+    };
+    let machines = others(ctx, client, local_project.as_deref(), &placement)?;
+    Ok((local_project, stored_cwd, machines))
 }

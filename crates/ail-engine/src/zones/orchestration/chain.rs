@@ -392,6 +392,16 @@ pub(crate) fn review_answered(ctx: &Ctx<'_>, session_id: &str) -> Result<(), Eng
     Ok(())
 }
 
+pub(crate) fn review_author_node(ctx: &Ctx<'_>, workflow_id: &str, node_id: &str) -> Result<Option<String>, EngineError> {
+    let Ok(catalog) = dispatch::catalog(ctx) else {
+        return Ok(None);
+    };
+    let Ok((template, index)) = place(ctx, &catalog, workflow_id, node_id) else {
+        return Ok(None);
+    };
+    Ok(template.chain[index].rollback_to.clone())
+}
+
 pub(crate) fn orchestrator_fast_hold(ctx: &Ctx<'_>, at: &At<'_>) -> Result<bool, EngineError> {
     if role_class(ctx, at.workflow_id)? == "worker" {
         return Ok(false);

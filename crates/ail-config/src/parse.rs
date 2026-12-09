@@ -656,6 +656,7 @@ pub(crate) struct RawOfficialMeta {
     pub(crate) intents: Vec<(String, String, String)>,
     pub(crate) idle_close_minutes: u64,
     pub(crate) quota_rules: Vec<String>,
+    pub(crate) policy_refusal_rules: Vec<String>,
 }
 
 pub(crate) fn parse_official_meta(report: &mut Report<'_>, bytes: &[u8]) -> Option<RawOfficialMeta> {
@@ -672,16 +673,24 @@ pub(crate) fn parse_official_meta(report: &mut Report<'_>, bytes: &[u8]) -> Opti
             report.schema(&index("quota_rules", i), format!("is not a valid regular expression: {e}"));
         }
     }
+    let policy_refusal_rules = root.str_list(report, "policy_refusal_rules", false);
+    for (i, rule) in policy_refusal_rules.iter().flatten().enumerate() {
+        if let Err(e) = Regex::new(rule) {
+            report.schema(&index("policy_refusal_rules", i), format!("is not a valid regular expression: {e}"));
+        }
+    }
     root.finish(report, false);
     (report.errors.len() == before).then_some(RawOfficialMeta {
         parallel: parallel?,
         intents,
         idle_close_minutes: idle_close_minutes?,
         quota_rules: quota_rules?,
+        policy_refusal_rules: policy_refusal_rules?,
     })
 }
 
-const PREP_STEPS: [(&str, &[&str]); 5] = [
+const PREP_STEPS: [(&str, &[&str]); 6] = [
+    ("select_quota_home", &["kind", "env_dir", "candidates"]),
     ("model_catalog_patch", &["command", "output", "env_json_key", "patch"]),
     ("disable_toml_mcp_servers", &["env_dir", "file", "env_json_key"]),
     ("forbid_json_mcp_server", &["server", "files", "plugin_dir", "plugin_file"]),

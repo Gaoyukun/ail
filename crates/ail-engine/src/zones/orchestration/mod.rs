@@ -23,11 +23,11 @@ use crate::zones::sessions::Note;
 
 pub use board::{PAGE_DEFAULT, PAGE_LIMIT_EXCEEDED, PAGE_MAX, QueryRow};
 pub use chain::PENDING_ASYNC_ON_DONE;
-pub(crate) use chain::{At, Move, advance, check_done, orchestrator_fast_hold, review_answered};
+pub(crate) use chain::{At, Move, advance, check_done, orchestrator_fast_hold, review_answered, review_author_node};
 pub use closing::CLOSING_TIMEOUT_MS;
 pub(crate) use closing::{closing_settled, delivery_gate, turn_inspect, verified};
 pub use dispatch::{GraphBudget, ScopeBudget, scope_budget};
-pub(crate) use dispatch::project_session_client;
+pub(crate) use dispatch::{project_session_client, session_client_placement};
 pub use dispatch_rules::{
     EXPLORATION_NOT_CLEARED, GOAL_TERMINATED, IDEMPOTENCY_CONFLICT, INVALID_EXPLORE_BASIS, SCOPE_WORKFLOW_BUDGET_EXCEEDED,
 };

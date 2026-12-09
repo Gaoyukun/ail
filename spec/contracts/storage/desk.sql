@@ -1,4 +1,4 @@
-PRAGMA user_version = 5;
+PRAGMA user_version = 6;
 
 CREATE TABLE meta (
   key TEXT PRIMARY KEY,
@@ -286,10 +286,12 @@ WHEN NEW.owner IS NOT OLD.owner
   OR NEW.goal_id IS NOT OLD.goal_id
   OR NEW.role IS NOT OLD.role
   OR NEW.permissions IS NOT OLD.permissions
-  OR (OLD.owner <> 'server' AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking OR NEW.client IS NOT OLD.client))
-  OR NEW.machine_set IS NOT OLD.machine_set
+  OR (OLD.owner NOT IN ('server', 'workflow') AND NEW.client IS NOT OLD.client)
+  OR (OLD.owner = 'workflow' AND (NEW.process_alive <> 0 OR NEW.context_epoch <= 0) AND NEW.client IS NOT OLD.client)
+  OR (OLD.owner NOT IN ('server', 'workflow') AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking))
+  OR (OLD.owner = 'workflow' AND NEW.context_epoch <= OLD.context_epoch AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking))
+  OR ((OLD.owner <> 'workflow' OR NEW.process_alive <> 0 OR NEW.context_epoch <= 0) AND (NEW.machine_set IS NOT OLD.machine_set OR NEW.project IS NOT OLD.project))
   OR NEW.interactive IS NOT OLD.interactive
-  OR NEW.project IS NOT OLD.project
 BEGIN SELECT RAISE(ABORT, 'FROZEN_COLUMN'); END;
 
 CREATE TABLE context_epochs (

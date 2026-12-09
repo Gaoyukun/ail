@@ -91,7 +91,7 @@ impl AcpAdapter {
         put_path_first(&mut env, &request.mcp.program)?;
         let mut env_json = self.def.env_json.clone();
         if let Err(failure) =
-            prep::prepare(&self.def, &*self.tree, &cwd, &env, &mut env_json).await
+            prep::prepare(&self.def, &*self.tree, &cwd, &mut env, &mut env_json).await
         {
             tracing::error!(
                 event = "harness.prep_failed",

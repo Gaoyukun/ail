@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::{ErrorKind, Read};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 use tokio::time::timeout;
@@ -11,11 +13,14 @@ use crate::process::{ProcessTree, TreeCommand};
 use super::def::{AcpHarnessDef, PrepStep, SESSION_CWD};
 
 const COMMAND_LIMIT: Duration = Duration::from_secs(120);
+const SELECT_QUOTA_HOME: &str = "select_quota_home";
 const MODEL_CATALOG_PATCH: &str = "model_catalog_patch";
 const DISABLE_TOML_MCP_SERVERS: &str = "disable_toml_mcp_servers";
 const FORBID_JSON_MCP_SERVER: &str = "forbid_json_mcp_server";
 const DISABLE_DEVIN_MCP_SERVERS: &str = "disable_devin_mcp_servers";
 const DISABLE_DSH_MCP_CLIENTS: &str = "disable_dsh_mcp_clients";
+const ROLLOUT_TAIL_BYTES: u64 = 131_072;
+const ROLLOUT_SCAN_LIMIT: usize = 5;
 
 pub(crate) struct PrepFailure {
     pub step: String,
@@ -33,7 +38,7 @@ pub(crate) async fn prepare(
     def: &AcpHarnessDef,
     tree: &dyn ProcessTree,
     cwd: &Path,
-    env: &BTreeMap<String, String>,
+    env: &mut BTreeMap<String, String>,
     env_json: &mut BTreeMap<String, Value>,
 ) -> Result<(), PrepFailure> {
     let cwd_text = cwd.display().to_string();
@@ -58,6 +63,9 @@ pub(crate) async fn prepare(
     }
     for step in &def.prep {
         match step.step.as_str() {
+            SELECT_QUOTA_HOME => select_quota_home(step, env)
+                .await
+                .map_err(|reason| failed(SELECT_QUOTA_HOME, reason))?,
             MODEL_CATALOG_PATCH => model_catalog_patch(step, tree, cwd, env, env_json)
                 .await
                 .map_err(|reason| failed(MODEL_CATALOG_PATCH, reason))?,
@@ -645,4 +653,343 @@ async fn disable_dsh_mcp_clients(
     })
     .await
     .map_err(|e| format!("the dsh patch writer stopped: {e}"))?
+}
+
+async fn select_quota_home(
+    step: &PrepStep,
+    env: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let kind = param(step, "kind")?
+        .as_str()
+        .ok_or_else(|| "kind is not a string".to_string())?
+        .to_string();
+    if !matches!(kind.as_str(), "claude" | "codex") {
+        return Err(format!("unknown quota pool kind {kind:?}"));
+    }
+    let env_dir = param(step, "env_dir")?
+        .as_str()
+        .filter(|name| !name.is_empty())
+        .ok_or_else(|| "env_dir is not a non-empty string".to_string())?
+        .to_string();
+    let raw_candidates: Vec<String> = serde_json::from_value(param(step, "candidates")?.clone())
+        .map_err(|e| format!("candidates is not a list of strings: {e}"))?;
+    if raw_candidates.is_empty() {
+        return Err("candidates is empty".to_string());
+    }
+    if lookup_env(env, &env_dir).is_some() {
+        return Ok(());
+    }
+    let pool_env_key = format!("{env_dir}_POOL");
+    let candidates = if let Some(override_raw) = lookup_env(env, &pool_env_key) {
+        std::env::split_paths(&override_raw).filter(|p| !p.as_os_str().is_empty()).collect()
+    } else {
+        expand_quota_candidates(&kind, &raw_candidates, env)?
+    };
+    let now_s = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+        .unwrap_or(0);
+    let chosen = tokio::task::spawn_blocking(move || {
+        let picked = choose_quota_home(&kind, &candidates, now_s)?;
+        if let Some(dir) = &picked {
+            record_quota_selected(dir);
+        }
+        Ok::<Option<PathBuf>, String>(picked)
+    })
+    .await
+    .map_err(|e| format!("the quota pool selector stopped: {e}"))??;
+    if let Some(dir) = chosen {
+        env.insert(env_dir, dir.display().to_string());
+    }
+    Ok(())
+}
+
+fn has_quota_auth(kind: &str, dir: &Path) -> bool {
+    match kind {
+        "claude" => dir.join(".credentials.json").is_file() || dir.join("credentials.json").is_file(),
+        "codex" => dir.join("auth.json").is_file(),
+        _ => false,
+    }
+}
+
+fn expand_quota_candidates(
+    kind: &str,
+    raw_candidates: &[String],
+    env: &BTreeMap<String, String>,
+) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    for raw in raw_candidates {
+        let expanded = expand_home(raw, env)?;
+        let file_name = expanded.file_name().and_then(|n| n.to_str());
+        if let (Some(parent), Some(pattern)) = (expanded.parent(), file_name)
+            && let Some(prefix) = pattern.strip_suffix('*')
+            && !prefix.contains('*')
+        {
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                let mut matched: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_dir()
+                            && p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.starts_with(prefix) && n.len() > prefix.len())
+                            && has_quota_auth(kind, p)
+                    })
+                    .collect();
+                matched.sort();
+                for path in matched {
+                    if !out.contains(&path) {
+                        out.push(path);
+                    }
+                }
+            }
+        } else if !out.contains(&expanded) {
+            out.push(expanded);
+        }
+    }
+    Ok(out)
+}
+
+const QUOTA_EXHAUSTED_PCT: f64 = 99.0;
+const CLAUDE_CACHE_STALE_S: i64 = 30 * 60;
+static QUOTA_SELECTION_SEQ: AtomicU64 = AtomicU64::new(1);
+static QUOTA_LAST_SELECTED: LazyLock<Mutex<BTreeMap<PathBuf, u64>>> =
+    LazyLock::new(|| Mutex::new(BTreeMap::new()));
+
+fn record_quota_selected(dir: &Path) {
+    let seq = QUOTA_SELECTION_SEQ.fetch_add(1, Ordering::Relaxed);
+    if let Ok(mut map) = QUOTA_LAST_SELECTED.lock() {
+        map.insert(dir.to_path_buf(), seq);
+    }
+}
+
+fn read_quota_selected_seq(dir: &Path) -> u64 {
+    QUOTA_LAST_SELECTED
+        .lock()
+        .ok()
+        .and_then(|map| map.get(dir).copied())
+        .unwrap_or(0)
+}
+
+fn choose_quota_home(
+    kind: &str,
+    candidates: &[PathBuf],
+    now_s: i64,
+) -> Result<Option<PathBuf>, String> {
+    let existing: Vec<&PathBuf> = candidates.iter().filter(|dir| dir.is_dir()).collect();
+    if existing.len() <= 1 {
+        return Ok(None);
+    }
+    let mut scored: Vec<((bool, bool, u64, u64, usize), &PathBuf)> = Vec::with_capacity(existing.len());
+    for (idx, dir) in existing.iter().copied().enumerate() {
+        let (authed, pct) = match kind {
+            "claude" => (
+                dir.join(".credentials.json").is_file() || dir.join("credentials.json").is_file(),
+                claude_utilization_pct(dir, now_s),
+            ),
+            "codex" => (
+                dir.join("auth.json").is_file(),
+                codex_utilization_pct(dir, now_s),
+            ),
+            other => return Err(format!("unknown quota pool kind {other:?}")),
+        };
+        let exhausted = pct >= QUOTA_EXHAUSTED_PCT;
+        let milli = (pct.clamp(0.0, 1_000.0) * 1_000.0).round() as u64;
+        let last_selected = read_quota_selected_seq(dir);
+        scored.push(((!authed, exhausted, milli, last_selected, idx), dir));
+    }
+    if scored.iter().all(|((unauthed, _, _, _, _), _)| *unauthed) {
+        return Ok(None);
+    }
+    scored.sort_by_key(|(score, _)| *score);
+    Ok(scored.first().map(|(_, dir)| (*dir).clone()))
+}
+
+fn claude_utilization_pct(dir: &Path, now_s: i64) -> f64 {
+    let Ok(text) = std::fs::read_to_string(dir.join(".claude.json")) else {
+        return 0.0;
+    };
+    let Ok(doc) = serde_json::from_str::<Value>(&text) else {
+        return 0.0;
+    };
+    let Some(cached) = doc.get("cachedUsageUtilization") else {
+        return 0.0;
+    };
+    let stale = cached
+        .get("fetchedAtMs")
+        .and_then(Value::as_i64)
+        .is_some_and(|ms| now_s.saturating_sub(ms / 1000) > CLAUDE_CACHE_STALE_S);
+    let Some(util) = cached.get("utilization") else {
+        return 0.0;
+    };
+    let mut peak = 0.0_f64;
+    for window_key in ["five_hour", "seven_day"] {
+        if let Some(win) = util.get(window_key) {
+            let expired = win
+                .get("resets_at")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_unix_s)
+                .is_some_and(|reset| reset <= now_s);
+            if !expired {
+                let pct = win
+                    .get("utilization_precise")
+                    .and_then(Value::as_f64)
+                    .or_else(|| win.get("utilization").and_then(Value::as_f64))
+                    .unwrap_or(0.0);
+                peak = peak.max(pct);
+            }
+        }
+    }
+    if let Some(limits) = util.get("limits").and_then(Value::as_array) {
+        for item in limits {
+            let expired = item
+                .get("resets_at")
+                .and_then(Value::as_str)
+                .and_then(parse_rfc3339_unix_s)
+                .is_some_and(|reset| reset <= now_s);
+            if !expired {
+                let pct = item
+                    .get("percent_precise")
+                    .and_then(Value::as_f64)
+                    .or_else(|| item.get("percent").and_then(Value::as_f64))
+                    .unwrap_or(0.0);
+                peak = peak.max(pct);
+            }
+        }
+    }
+    if stale && peak < QUOTA_EXHAUSTED_PCT {
+        0.0
+    } else {
+        peak
+    }
+}
+
+fn codex_utilization_pct(dir: &Path, now_s: i64) -> f64 {
+    let mut files = Vec::new();
+    collect_rollouts(&dir.join("sessions"), &mut files);
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, path) in files.into_iter().take(ROLLOUT_SCAN_LIMIT) {
+        let Some(tail) = read_tail_utf8(&path, ROLLOUT_TAIL_BYTES) else {
+            continue;
+        };
+        for line in tail.lines().rev() {
+            if !line.contains("rate_limits") {
+                continue;
+            }
+            let Ok(obj) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            let rl = obj
+                .get("payload")
+                .and_then(|p| p.get("rate_limits"))
+                .or_else(|| obj.get("rate_limits"));
+            let Some(rl) = rl else {
+                continue;
+            };
+            let primary = rl.get("primary").filter(|v| v.is_object());
+            let secondary = rl.get("secondary").filter(|v| v.is_object());
+            if primary.is_none() && secondary.is_none() {
+                continue;
+            }
+            let mut peak = 0.0_f64;
+            for win in [primary, secondary].into_iter().flatten() {
+                let expired = win
+                    .get("resets_at")
+                    .and_then(Value::as_i64)
+                    .is_some_and(|reset| reset <= now_s);
+                if !expired {
+                    let pct = win
+                        .get("used_percent")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0);
+                    peak = peak.max(pct);
+                }
+            }
+            return peak;
+        }
+    }
+    0.0
+}
+
+fn collect_rollouts(dir: &Path, out: &mut Vec<(SystemTime, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if meta.is_dir() {
+            collect_rollouts(&path, out);
+        } else if meta.is_file()
+            && path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        {
+            out.push((meta.modified().unwrap_or(UNIX_EPOCH), path));
+        }
+    }
+}
+
+fn read_tail_utf8(path: &Path, max_bytes: u64) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > max_bytes {
+        file.seek(SeekFrom::Start(len - max_bytes)).ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn parse_rfc3339_unix_s(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let (date, rest) = raw.split_once(['T', 't', ' '])?;
+    let mut d = date.split('-');
+    let year: i64 = d.next()?.parse().ok()?;
+    let month: i64 = d.next()?.parse().ok()?;
+    let day: i64 = d.next()?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let (time_part, offset_s) = if let Some(t) = rest.strip_suffix(['Z', 'z']) {
+        (t, 0_i64)
+    } else if let Some(idx) = rest.rfind(['+', '-']) {
+        let (t, tz) = rest.split_at(idx);
+        let sign = if tz.starts_with('-') { -1_i64 } else { 1_i64 };
+        let tz = &tz[1..];
+        let (th, tm) = if let Some((h, m)) = tz.split_once(':') {
+            (h, m)
+        } else if tz.len() == 4 {
+            (&tz[..2], &tz[2..])
+        } else {
+            return None;
+        };
+        let (th, tm): (i64, i64) = (th.parse().ok()?, tm.parse().ok()?);
+        if !(0..=23).contains(&th) || !(0..=59).contains(&tm) {
+            return None;
+        }
+        (t, sign * (th * 3600 + tm * 60))
+    } else {
+        return None;
+    };
+    let main_time = time_part.split('.').next()?;
+    let mut t = main_time.split(':');
+    let hour: i64 = t.next()?.parse().ok()?;
+    let minute: i64 = t.next()?.parse().ok()?;
+    let second: i64 = t.next()?.parse().ok()?;
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset_s)
 }

@@ -5,6 +5,7 @@ mod idle;
 mod inbox;
 mod inject;
 mod lifecycle;
+mod policy;
 mod quota;
 mod recover;
 mod reply;
