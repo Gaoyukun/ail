@@ -16,4 +16,15 @@ intents:
   architect: architect
   module-owner: module-owner
 idle_close_minutes: 30
-quota_rules: ["You['’]ve (hit|reached) your [^\\n]*limit"]
+quota_rules:
+  - "You['’]ve (hit|reached) your [^\\n]*limit"
+  - '"codexErrorInfo"\s*:\s*"usageLimitExceeded"|\busage_?limit_?exceeded\b'
+  - 'Individual quota reached|\bRESOURCE_EXHAUSTED\b'
+  - '\b(?:rate_limit_error|overloaded_error)\b|API Error:\s*529\b'
+policy_refusal_rules:
+  - '\b(?:cyber_?policy|safety_?policy|usage_?policies|content_?policy)(?:_?(?:violation|refusal))?\b'
+  - "(?i)I(?:'m|\\s+am)\\s+sorry,?\\s+but\\s+I\\s+can(?:'t|not)\\s+(?:assist|help|comply|fulfill)\\b"
+  - '(?i)\b(?:violates?|against)\s+(?:our|OpenAI)\s+(?:usage|safety)\s+polic(?:y|ies)\b'
+  - '触发[^\n]{0,16}安全策略|安全策略(?:拦截|拒干)'
+  - '\b(?:code_scanner|flagged_for_cyber)\b|(?i)\bsafeguards?\s+flagged\b|anthropic\.com/legal/aup'
+  - '(?:超出|不在)[^\n]{0,16}(?:可协助|安全策略|合规)范围|只能(?:提供|做)防御性(?:验证|分析)|去除(?:可执行|漏洞触发)细节'

@@ -15,6 +15,7 @@ use ail_engine::zones::sessions::{
     SessionsReply, Settings, TurnEnd, TurnInput,
 };
 use ail_engine::zones::tools::seats::SeatsReply;
+use ail_engine::zones::tools::machines::MachineDir;
 use ail_engine::zones::tools::{ToolsEffect, ToolsReply};
 use ail_engine::zones::worktree::{Settled, WorktreeCommand, WorktreeEffect, WorktreeReply};
 use ail_engine::{Actor, Clock, Command, Ctx, Effect, EffectAction, Engine, EngineError, Outcome, Reply};
@@ -182,7 +183,7 @@ impl Bench {
         bench
     }
 
-    async fn write<F>(&self, op: F) -> Result<Outcome, EngineError>
+    async fn write_with_online<F>(&self, online: Vec<MachineDir>, op: F) -> Result<Outcome, EngineError>
     where
         F: FnOnce(&mut Ctx<'_>) -> Result<Outcome, EngineError> + Send + 'static,
     {
@@ -199,7 +200,7 @@ impl Bench {
                     official: &official,
                     cfg: &cfg,
                     catalog,
-                    online: &[],
+                    online: &online,
                 };
                 let outcome = op(&mut ctx)?;
                 Ok::<_, EngineError>((outcome, ctx.catalog))
@@ -209,9 +210,26 @@ impl Bench {
         Ok(outcome)
     }
 
+    async fn write<F>(&self, op: F) -> Result<Outcome, EngineError>
+    where
+        F: FnOnce(&mut Ctx<'_>) -> Result<Outcome, EngineError> + Send + 'static,
+    {
+        self.write_with_online(Vec::new(), op).await
+    }
+
     pub async fn apply(&self, actor: Actor, command: Command) -> Result<Outcome, EngineError> {
+        self.apply_online(actor, Vec::new(), command).await
+    }
+
+    pub async fn apply_online(
+        &self,
+        actor: Actor,
+        online: Vec<MachineDir>,
+        command: Command,
+    ) -> Result<Outcome, EngineError> {
         self.clock.advance(1);
-        self.write(move |ctx| Engine::apply(ctx, actor, command)).await
+        self.write_with_online(online, move |ctx| Engine::apply(ctx, actor, command))
+            .await
     }
 
     pub fn set_capacities(&self, items: &[(&str, &str, i64)]) {
@@ -1037,6 +1055,7 @@ pub fn work(template: &str, title: &str) -> Dispatch {
         task_id: None,
         depends_on: Vec::new(),
         basis: Vec::new(),
+        target_paths: Vec::new(),
         replaces: None,
         idempotency_key: None,
     }

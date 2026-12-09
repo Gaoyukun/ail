@@ -150,6 +150,7 @@ pub(crate) fn turn_inspect(ctx: &Ctx<'_>, workflow_id: Option<&str>) -> Result<O
         return Ok(None);
     }
     Ok(worktree::managed(ctx, workflow_id)?.map(|located| TurnInspect {
+        client: located.client,
         worktree_id: located.worktree_id,
         project: located.project,
         name: located.name,

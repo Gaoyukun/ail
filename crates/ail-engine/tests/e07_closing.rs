@@ -113,6 +113,7 @@ fn request(template: &str, task: Option<&str>, replaces: Option<&str>) -> Dispat
         task_id: task.map(str::to_string),
         depends_on: Vec::new(),
         basis: Vec::new(),
+        target_paths: Vec::new(),
         replaces: replaces.map(str::to_string),
         idempotency_key: None,
     }
@@ -427,6 +428,7 @@ async fn e07_2_closing_prepares_the_worktree_verifies_and_lands_one_squash() {
         .await;
     assert_eq!(cwds, [[json!("implement"), json!(path)], [json!("review"), json!(path)]]);
     let due = TurnInspect {
+        client: "c2".to_string(),
         worktree_id: worktree,
         project: "app".to_string(),
         name: TASK.to_string(),

@@ -1,4 +1,4 @@
-PRAGMA user_version = 4;
+PRAGMA user_version = 6;
 
 CREATE TABLE meta (
   key TEXT PRIMARY KEY,
@@ -139,6 +139,7 @@ CREATE TABLE workflows (
   created_at INTEGER NOT NULL,
   finished_at INTEGER,
   verified INTEGER NOT NULL DEFAULT 1,
+  target_paths TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(target_paths) AND json_type(target_paths) = 'array'),
   CHECK ((fault_kind IS NULL) = (fault_reason IS NULL) AND (fault_kind IS NULL) = (fault_at IS NULL)),
   CHECK (fault_kind IS NULL OR state = 'failed'),
   CHECK (state <> 'done' OR closing_state = 'done'),
@@ -167,7 +168,7 @@ WHEN (NEW.budget_scope_id IS NULL) IS NOT (
   OR (SELECT kind FROM goals WHERE id = NEW.goal_id) = 'Playbook')
 BEGIN SELECT RAISE(ABORT, 'BUDGET_SCOPE_ANCHOR'); END;
 
-CREATE TRIGGER workflows_frozen BEFORE UPDATE OF goal_id, project, replaces_workflow_id, role_class, module_name, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id ON workflows
+CREATE TRIGGER workflows_frozen BEFORE UPDATE OF goal_id, project, replaces_workflow_id, role_class, module_name, graph, intent, template, closing_mode, budget_exempt, budget_scope_id, task_id, target_paths ON workflows
 WHEN NEW.goal_id IS NOT OLD.goal_id
   OR NEW.project IS NOT OLD.project
   OR NEW.replaces_workflow_id IS NOT OLD.replaces_workflow_id
@@ -180,6 +181,7 @@ WHEN NEW.goal_id IS NOT OLD.goal_id
   OR NEW.budget_exempt IS NOT OLD.budget_exempt
   OR NEW.budget_scope_id IS NOT OLD.budget_scope_id
   OR (OLD.task_id IS NOT NULL AND NEW.task_id IS NOT OLD.task_id)
+  OR NEW.target_paths IS NOT OLD.target_paths
 BEGIN SELECT RAISE(ABORT, 'FROZEN_COLUMN'); END;
 
 CREATE TRIGGER workflows_replaced_irreversible BEFORE UPDATE OF replaced ON workflows
@@ -284,10 +286,12 @@ WHEN NEW.owner IS NOT OLD.owner
   OR NEW.goal_id IS NOT OLD.goal_id
   OR NEW.role IS NOT OLD.role
   OR NEW.permissions IS NOT OLD.permissions
-  OR (OLD.owner <> 'server' AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking OR NEW.client IS NOT OLD.client))
-  OR NEW.machine_set IS NOT OLD.machine_set
+  OR (OLD.owner NOT IN ('server', 'workflow') AND NEW.client IS NOT OLD.client)
+  OR (OLD.owner = 'workflow' AND (NEW.process_alive <> 0 OR NEW.context_epoch <= 0) AND NEW.client IS NOT OLD.client)
+  OR (OLD.owner NOT IN ('server', 'workflow') AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking))
+  OR (OLD.owner = 'workflow' AND NEW.context_epoch <= OLD.context_epoch AND (NEW.harness IS NOT OLD.harness OR NEW.model IS NOT OLD.model OR NEW.thinking IS NOT OLD.thinking))
+  OR ((OLD.owner <> 'workflow' OR NEW.process_alive <> 0 OR NEW.context_epoch <= 0) AND (NEW.machine_set IS NOT OLD.machine_set OR NEW.project IS NOT OLD.project))
   OR NEW.interactive IS NOT OLD.interactive
-  OR NEW.project IS NOT OLD.project
 BEGIN SELECT RAISE(ABORT, 'FROZEN_COLUMN'); END;
 
 CREATE TABLE context_epochs (

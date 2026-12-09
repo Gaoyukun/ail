@@ -7,7 +7,7 @@ use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 pub use cli::CliGit;
-pub use run::{GitCall, GitOutput, GitRunner, SystemGit};
+pub use run::{GitCall, GitOutput, GitRunner, SystemGit, run_with_remove_retry};
 
 pub const HEAD_MISMATCH: &str = "HEAD_MISMATCH";
 pub const WORKTREE_DIRTY: &str = "WORKTREE_DIRTY";

@@ -6,7 +6,18 @@
 version: 1
 globals:
   idle_close_minutes: 30
-  quota_rules: ["You['’]ve (hit|reached) your [^\\n]*limit"]
+  quota_rules:
+    - "You['’]ve (hit|reached) your [^\\n]*limit"
+    - '"codexErrorInfo"\s*:\s*"usageLimitExceeded"|\busage_?limit_?exceeded\b'
+    - 'Individual quota reached|\bRESOURCE_EXHAUSTED\b'
+    - '\b(?:rate_limit_error|overloaded_error)\b|API Error:\s*529\b'
+  policy_refusal_rules:
+    - '\b(?:cyber_?policy|safety_?policy|usage_?policies|content_?policy)(?:_?(?:violation|refusal))?\b'
+    - "(?i)I(?:'m|\\s+am)\\s+sorry,?\\s+but\\s+I\\s+can(?:'t|not)\\s+(?:assist|help|comply|fulfill)\\b"
+    - '(?i)\b(?:violates?|against)\s+(?:our|OpenAI)\s+(?:usage|safety)\s+polic(?:y|ies)\b'
+    - '触发[^\n]{0,16}安全策略|安全策略(?:拦截|拒干)'
+    - '\b(?:code_scanner|flagged_for_cyber)\b|(?i)\bsafeguards?\s+flagged\b|anthropic\.com/legal/aup'
+    - '(?:超出|不在)[^\n]{0,16}(?:可协助|安全策略|合规)范围|只能(?:提供|做)防御性(?:验证|分析)|去除(?:可执行|漏洞触发)细节'
 harnesses:
   claude:
     program: npx
@@ -19,6 +30,8 @@ harnesses:
     resume_method: resume_session
     usage_cost_mode: cumulative_session_usd
     reasoning_tokens_exposed: false
+    prep_steps:
+      - '本地只读择优选择低水位 Claude 账号目录并注入 CLAUDE_CONFIG_DIR（若外部未显式指定）'
   codex:
     program: npx
     args_contains: ['--package=@agentclientprotocol/codex-acp@2.13.0']
@@ -26,6 +39,7 @@ harnesses:
     env_json: {CODEX_CONFIG: {web_search: live, approval_policy: never, features: {shell_tool: false, unified_exec: false, multi_agent: false, guardian_approval: false}}}
     env_json_absent: [CODEX_CONFIG.hooks]
     prep_steps:
+      - '本地只读择优选择低水位 Codex 账号目录并注入 CODEX_HOME（若外部未显式指定）'
       - '生成补丁模型目录（codex debug models 现取，补丁字段缺失即 harness.prep_failed）'
       - '只读取 Codex config.toml（优先 CODEX_HOME，缺省 ~/.codex）的 [mcp_servers.*] 表名并逐个 enabled = false'
     reject_permission_may_cancel_turn: true

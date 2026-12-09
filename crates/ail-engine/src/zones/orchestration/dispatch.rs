@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ail_config::{
     CONFIG_INVALID, Catalog, ChainNode, ClosingMode, Executor, Graph, Role, RoleClass, ScriptMode, TemplateRef,
-    UNKNOWN_PROJECT, UNKNOWN_ROLE, UNKNOWN_TEMPLATE, WorkflowTemplate, valid_name,
+    UNKNOWN_CLIENT, UNKNOWN_PROJECT, UNKNOWN_ROLE, UNKNOWN_TEMPLATE, WorkflowTemplate, valid_name,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -21,7 +21,7 @@ use crate::error::{AUTHZ_DENIED, EngineError, INVALID_ARGUMENT, NOT_FOUND};
 use crate::zones::sessions::{
     Launch, Note, Opening, Owner, PluginCopy, Refs, Settings, StartBy, acp_launch, new_id, open_placed, post, record,
 };
-use crate::zones::tools::machines::Placement;
+use crate::zones::tools::machines::{MachineDir, Placement, others};
 
 const SNAPSHOT_HEX: usize = 16;
 const ENGINE: &str = "engine";
@@ -90,6 +90,7 @@ pub(super) struct NewWorkflow<'a> {
     pub(super) request: &'a str,
     pub(super) depends_on: &'a [String],
     pub(super) basis: &'a [String],
+    pub(super) target_paths: &'a [String],
     pub(super) replaces: Option<&'a str>,
 }
 
@@ -278,6 +279,35 @@ fn node_launch<'c>(
 pub(crate) fn project_session_client(
     ctx: &Ctx<'_>,
     project: &str,
+    _role: &TemplateRef,
+    bound: Option<String>,
+) -> Result<String, EngineError> {
+    let home: String = ctx
+        .tx
+        .query_row("SELECT client FROM projects WHERE name = ?1", params![project], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| EngineError::new(UNKNOWN_PROJECT, format!("no project named {project}")))?;
+    match bound {
+        Some(bound) if bound != home => {
+            let state: Option<String> = ctx
+                .tx
+                .query_row("SELECT state FROM clients WHERE name = ?1", params![bound], |row| row.get(0))
+                .optional()?;
+            if state.is_none_or(|s| s == "left") {
+                return Err(EngineError::new(
+                    UNKNOWN_CLIENT,
+                    format!("no joined client named {bound}"),
+                ));
+            }
+            Ok(bound)
+        }
+        _ => Ok(home),
+    }
+}
+
+pub(super) fn router_session_client(
+    ctx: &Ctx<'_>,
+    project: &str,
     role: &TemplateRef,
     bound: Option<String>,
 ) -> Result<String, EngineError> {
@@ -291,7 +321,7 @@ pub(crate) fn project_session_client(
             INVALID_ARGUMENT,
             format!(
                 "role {role} is bound to client {bound}, but it works in project {project}, whose client is {home}; \
-                 sessions in a project run only on the project's client"
+                 the Router runs only on the main repository's client"
             ),
         )),
         _ => Ok(home),
@@ -369,6 +399,7 @@ pub(super) fn insert_workflow(ctx: &Ctx<'_>, notes: &mut Vec<Note>, new: NewWork
     let role_class = role_class_name(template.role_class);
     let graph = graph_name(template.graph);
     let closing_mode = closing_name(template.closing_mode);
+    let normalized_paths = normalize_target_paths(new.target_paths)?;
     let verified = new.parent.is_none() || template.graph == Graph::Explore;
     closing::admit(
         ctx,
@@ -379,8 +410,8 @@ pub(super) fn insert_workflow(ctx: &Ctx<'_>, notes: &mut Vec<Note>, new: NewWork
     )?;
     ctx.tx.execute(
         "INSERT INTO workflows (id, goal_id, project, parent_workflow_id, role_class, module_name, graph, intent, template, \
-         closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at, replaces_workflow_id, verified) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'pending', ?16, ?17, ?18)",
+         closing_mode, budget_exempt, budget_scope_id, task_id, title, request, state, created_at, replaces_workflow_id, verified, target_paths) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, 'pending', ?16, ?17, ?18, ?19)",
         params![
             workflow_id,
             new.goal_id,
@@ -400,6 +431,7 @@ pub(super) fn insert_workflow(ctx: &Ctx<'_>, notes: &mut Vec<Note>, new: NewWork
             ctx.clock.now_ms(),
             new.replaces,
             verified,
+            json!(normalized_paths).to_string(),
         ],
     )?;
     for (kind, peers) in [("depends_on", new.depends_on), ("basis", new.basis)] {
@@ -444,14 +476,84 @@ pub(super) fn insert_workflow(ctx: &Ctx<'_>, notes: &mut Vec<Note>, new: NewWork
     Ok(workflow_id)
 }
 
+pub(super) fn normalize_target_paths(raw: &[String]) -> Result<Vec<String>, EngineError> {
+    let mut out = BTreeSet::new();
+    for entry in raw {
+        let mut cleaned = entry.trim().replace('\\', "/");
+        while let Some(stripped) = cleaned.strip_prefix("./") {
+            cleaned = stripped.to_string();
+        }
+        cleaned = cleaned.trim_end_matches('/').to_string();
+        if cleaned.is_empty()
+            || cleaned.starts_with('/')
+            || cleaned.contains(':')
+            || cleaned.split('/').any(|seg| seg.is_empty() || seg == "." || seg == "..")
+        {
+            return Err(EngineError::new(
+                INVALID_ARGUMENT,
+                format!("target_paths entry {entry:?} must be a clean repo-relative path"),
+            ));
+        }
+        out.insert(cleaned);
+    }
+    Ok(out.into_iter().collect())
+}
+
+pub(super) fn paths_overlap(a: &[String], b: &[String]) -> bool {
+    a.iter().any(|pa| {
+        let pa_dir = format!("{pa}/");
+        b.iter().any(|pb| {
+            let pb_dir = format!("{pb}/");
+            pa == pb || pa.starts_with(&pb_dir) || pb.starts_with(&pa_dir)
+        })
+    })
+}
+
+pub(super) fn target_paths_busy_on_conn(
+    conn: &rusqlite::Connection,
+    workflow_id: &str,
+) -> Result<bool, EngineError> {
+    let (project, raw): (String, String) = conn.query_row(
+        "SELECT project, target_paths FROM workflows WHERE id = ?1",
+        params![workflow_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if raw == "[]" {
+        return Ok(false);
+    }
+    let mine: Vec<String> = serde_json::from_str(&raw).unwrap_or_default();
+    if mine.is_empty() {
+        return Ok(false);
+    }
+    let active = conn
+        .prepare(
+            "SELECT target_paths FROM workflows w \
+             WHERE w.project = ?1 AND w.id <> ?2 AND w.target_paths <> '[]' \
+             AND w.state NOT IN ('done', 'terminated') \
+             AND (w.state IN ('queued', 'running', 'waiting', 'blocked') \
+                  OR EXISTS (SELECT 1 FROM sessions s WHERE s.workflow_id = w.id) \
+                  OR EXISTS (SELECT 1 FROM worktrees t WHERE t.workflow_id = w.id AND t.state = 'active'))",
+        )?
+        .query_map(params![project, workflow_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(active.into_iter().any(|other_raw| {
+        let other: Vec<String> = serde_json::from_str(&other_raw).unwrap_or_default();
+        paths_overlap(&mine, &other)
+    }))
+}
+
 pub(super) fn startable(ctx: &Ctx<'_>, workflow_id: &str) -> Result<bool, EngineError> {
-    Ok(ctx.tx.query_row(
+    let deps_ready: bool = ctx.tx.query_row(
         "SELECT w.verified = 1 AND NOT EXISTS (SELECT 1 FROM workflow_edges e JOIN workflows p ON p.id = e.from_id \
                                                WHERE e.to_id = w.id AND e.kind = 'depends_on' AND p.state <> 'done') \
          FROM workflows w WHERE w.id = ?1",
         params![workflow_id],
         |row| row.get(0),
-    )?)
+    )?;
+    if !deps_ready {
+        return Ok(false);
+    }
+    Ok(!target_paths_busy_on_conn(ctx.tx, workflow_id)?)
 }
 
 pub(super) fn start(
@@ -467,6 +569,29 @@ pub(super) fn start(
     };
     materialize::settle(ctx, notes, effects, workflow_id, trigger, None)?;
     Ok(session_id)
+}
+
+fn remote_machines(ctx: &Ctx<'_>, client: &str, home: &str, worktree: Option<&str>) -> Option<Vec<MachineDir>> {
+    let worktree = worktree?;
+    if !ctx.online.iter().any(|machine| machine.name == home) {
+        return None;
+    }
+    Some(
+        ctx.online
+            .iter()
+            .filter(|machine| machine.name != client)
+            .map(|machine| {
+                if machine.name == home {
+                    MachineDir {
+                        name: machine.name.clone(),
+                        cwd: worktree.to_string(),
+                    }
+                } else {
+                    machine.clone()
+                }
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn open_node(
@@ -495,9 +620,20 @@ pub(super) fn open_node(
         )
     })?;
     let Runnable { node, role, launch, client } = node_launch(ctx, &catalog, &project, node)?;
-    project_client(ctx, &project)?;
+    let home = project_client(ctx, &project)?;
     let model = matches!(launch, Launch::Acp { .. });
     let cwd = closing::node_dir(ctx, workflow_id)?;
+    let placement = if client == home {
+        Placement {
+            cwd: cwd.clone(),
+            machines: None,
+        }
+    } else {
+        Placement {
+            cwd: None,
+            machines: remote_machines(ctx, &client, &home, cwd.as_deref()),
+        }
+    };
     let (session_id, effect) = open_placed(
         ctx,
         notes,
@@ -513,7 +649,7 @@ pub(super) fn open_node(
             project: cwd.is_none().then_some(project),
             goal_id: Some(goal_id),
         },
-        Placement { cwd, machines: None },
+        placement,
     )?;
     effects.push(effect);
     if model {
@@ -618,6 +754,7 @@ fn create_root(ctx: &Ctx<'_>, goal: NewGoal) -> Result<Outcome, EngineError> {
             request: &request,
             depends_on: &[],
             basis: &[],
+            target_paths: &[],
             replaces: None,
         },
     )?;
@@ -821,6 +958,7 @@ pub(super) fn dispatch_worker(ctx: &Ctx<'_>, caller: &Caller, request: &Dispatch
             request: &request.request,
             depends_on: &request.depends_on,
             basis: &request.basis,
+            target_paths: &request.target_paths,
             replaces: request.replaces.as_deref(),
         },
     )?;
@@ -923,6 +1061,7 @@ pub(super) fn dispatch_module_owner(ctx: &Ctx<'_>, caller: &Caller, request: &Mo
             request: &request.request,
             depends_on: &request.depends_on,
             basis: &request.basis,
+            target_paths: &[],
             replaces: request.replaces.as_deref(),
         },
     )?;
@@ -930,4 +1069,34 @@ pub(super) fn dispatch_module_owner(ctx: &Ctx<'_>, caller: &Caller, request: &Mo
         replace::hand_over(ctx, &mut notes, swap, &workflow_id)?;
     }
     dispatched(ctx, notes, effects, caller, workflow_id, None, template.budget_exempt)
+}
+
+pub(crate) fn session_client_placement(
+    ctx: &Ctx<'_>,
+    workflow_id: &str,
+    client: &str,
+) -> Result<(Option<String>, String, Vec<MachineDir>), EngineError> {
+    let project: String = ctx
+        .tx
+        .query_row("SELECT project FROM workflows WHERE id = ?1", params![workflow_id], |row| row.get(0))?;
+    let home = project_client(ctx, &project)?;
+    let cwd = closing::node_dir(ctx, workflow_id)?;
+    let (local_project, stored_cwd, placement) = if client == home {
+        (
+            cwd.is_none().then_some(project),
+            cwd.clone().unwrap_or_default(),
+            Placement { cwd, machines: None },
+        )
+    } else {
+        (
+            None,
+            String::new(),
+            Placement {
+                cwd: None,
+                machines: remote_machines(ctx, client, &home, cwd.as_deref()),
+            },
+        )
+    };
+    let machines = others(ctx, client, local_project.as_deref(), &placement)?;
+    Ok((local_project, stored_cwd, machines))
 }

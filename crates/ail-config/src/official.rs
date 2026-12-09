@@ -21,6 +21,7 @@ pub struct Official {
     harnesses: BTreeMap<String, HarnessDef>,
     idle_close_minutes: u64,
     quota_rules: Vec<String>,
+    policy_refusal_rules: Vec<String>,
 }
 
 pub(crate) fn error_file(relative: &str) -> String {
@@ -129,6 +130,7 @@ impl Official {
                 harnesses,
                 idle_close_minutes: meta.idle_close_minutes,
                 quota_rules: meta.quota_rules,
+                policy_refusal_rules: meta.policy_refusal_rules,
             }),
             _ => Err(errors),
         }
@@ -160,6 +162,10 @@ impl Official {
 
     pub fn quota_rules(&self) -> &[String] {
         &self.quota_rules
+    }
+
+    pub fn policy_refusal_rules(&self) -> &[String] {
+        &self.policy_refusal_rules
     }
 
     pub fn roles(&self) -> impl Iterator<Item = &Role> {

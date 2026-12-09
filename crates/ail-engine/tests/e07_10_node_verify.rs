@@ -97,6 +97,7 @@ fn build(template: &str, title: &str, depends_on: &[&str], replaces: Option<&str
         task_id: None,
         depends_on: depends_on.iter().map(|id| id.to_string()).collect(),
         basis: Vec::new(),
+        target_paths: Vec::new(),
         replaces: replaces.map(str::to_string),
         idempotency_key: None,
     })

@@ -517,6 +517,7 @@ fn replace_architect(ctx: &Ctx<'_>, swap: &ArchitectSwap, named: Option<&str>) -
             request: &swap.request,
             depends_on: &[],
             basis: &[],
+            target_paths: &[],
             replaces: Some(&old.id),
         },
     )?;
@@ -618,22 +619,31 @@ pub(super) fn replace_workflow(
                     INVALID_ARGUMENT,
                     format!("workflow {} is a worker; a worker has no children to adopt", old.id),
                 )),
-                ("worker", _) => dispatch::dispatch_worker(
-                    ctx,
-                    &caller,
-                    &Dispatch {
-                        project: old.project.clone(),
-                        template,
-                        title: old.title.clone(),
-                        request,
-                        goal_id: Some(old.goal_id.clone()),
-                        task_id: old.task_id.clone(),
-                        depends_on,
-                        basis,
-                        replaces: Some(old.id.clone()),
-                        idempotency_key: None,
-                    },
-                ),
+                ("worker", _) => {
+                    let old_paths_raw: String = ctx.tx.query_row(
+                        "SELECT target_paths FROM workflows WHERE id = ?1",
+                        params![old.id],
+                        |row| row.get(0),
+                    )?;
+                    let target_paths: Vec<String> = serde_json::from_str(&old_paths_raw).unwrap_or_default();
+                    dispatch::dispatch_worker(
+                        ctx,
+                        &caller,
+                        &Dispatch {
+                            project: old.project.clone(),
+                            template,
+                            title: old.title.clone(),
+                            request,
+                            goal_id: Some(old.goal_id.clone()),
+                            task_id: old.task_id.clone(),
+                            depends_on,
+                            basis,
+                            target_paths,
+                            replaces: Some(old.id.clone()),
+                            idempotency_key: None,
+                        },
+                    )
+                }
                 (class, module_name) => Err(EngineError::new(
                     INVALID_ARGUMENT,
                     format!("workflow {} is a {class} with module {module_name:?}, which has no replacement path", old.id),

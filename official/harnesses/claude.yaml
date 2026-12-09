@@ -17,3 +17,9 @@ resume_method: resume_session
 usage_cost_mode: cumulative_session_usd
 reasoning_tokens_exposed: false
 cancel_grace_ms: 15000
+prep:
+  - step: select_quota_home
+    note: '本地只读择优选择低水位 Claude 账号目录并注入 CLAUDE_CONFIG_DIR（若外部未显式指定）'
+    kind: claude
+    env_dir: CLAUDE_CONFIG_DIR
+    candidates: ['~/.claude', '~/.claude-*']

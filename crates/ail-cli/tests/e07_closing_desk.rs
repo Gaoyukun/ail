@@ -89,6 +89,7 @@ impl Stage {
                     task_id: Some(task.to_string()),
                     depends_on: Vec::new(),
                     basis: Vec::new(),
+                    target_paths: Vec::new(),
                     replaces: None,
                     idempotency_key: None,
                 })),

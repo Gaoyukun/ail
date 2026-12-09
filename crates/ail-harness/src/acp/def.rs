@@ -66,6 +66,14 @@ fn cancel_grace() -> u64 {
     15_000
 }
 
+fn zombie_report_grace() -> u64 {
+    30_000
+}
+
+fn turn_idle_timeout() -> u64 {
+    600_000
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AcpHarnessDef {
@@ -96,6 +104,10 @@ pub struct AcpHarnessDef {
     pub reasoning_tokens_exposed: bool,
     #[serde(default = "cancel_grace")]
     pub cancel_grace_ms: u64,
+    #[serde(default = "zombie_report_grace")]
+    pub zombie_report_grace_ms: u64,
+    #[serde(default = "turn_idle_timeout")]
+    pub turn_idle_timeout_ms: u64,
     #[serde(default)]
     pub capacity: Option<u64>,
     #[serde(default)]

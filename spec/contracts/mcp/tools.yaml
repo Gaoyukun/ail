@@ -134,6 +134,7 @@ tools:
       task_id: {type: string}
       depends_on: {type: 'string[]'}
       basis: {type: 'string[]'}
+      target_paths: {type: 'string[]'}
       replaces: {type: string}
       idempotency_key: {type: string}
     output: {max_bytes: 4096, note: '回执带双图 scope_budget 与 budget_exempt'}

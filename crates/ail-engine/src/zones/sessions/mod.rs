@@ -5,6 +5,7 @@ mod idle;
 mod inbox;
 mod inject;
 mod lifecycle;
+mod policy;
 mod quota;
 mod recover;
 mod reply;
@@ -254,6 +255,7 @@ pub struct TurnFailure {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnInspect {
+    pub client: String,
     pub worktree_id: i64,
     pub project: String,
     pub name: String,

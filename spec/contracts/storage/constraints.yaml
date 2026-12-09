@@ -353,6 +353,24 @@ cases:
     given: [topology, epic, sessions]
     when: UPDATE sessions SET machine_set = '["linux","pc"]' WHERE id = 's_impl';
     expect: {raise: FROZEN_COLUMN}
+  - id: session.workflow_harness_frozen_within_epoch
+    ref: [INV15]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET harness = 'antigravity', model = 'gemini-4-neon' WHERE id = 's_impl';
+    expect: {raise: FROZEN_COLUMN}
+  - id: session.workflow_harness_rotates_on_new_epoch
+    ref: [INV15]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET harness = 'antigravity', model = 'gemini-4-neon', context_epoch = 1 WHERE id = 's_impl';
+    expect: ok
+  - id: session.workflow_client_hops_when_closed_on_new_epoch
+    ref: [INV15, INV16]
+    db: desk
+    given: [topology, epic, sessions]
+    when: UPDATE sessions SET process_alive = 0, context_epoch = 1, client = 'pc', machine_set = '["linux"]', harness = 'claude' WHERE id = 's_impl';
+    expect: ok
   - id: session.idle_close_needs_live_process
     ref: ["E08 §4.2"]
     db: desk

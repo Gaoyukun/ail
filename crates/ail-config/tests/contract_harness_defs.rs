@@ -81,6 +81,11 @@ fn contract_harness_defs_official() {
         "globals.idle_close_minutes"
     );
     assert_eq!(official.quota_rules(), strings(&globals["quota_rules"]), "globals.quota_rules");
+    assert_eq!(
+        official.policy_refusal_rules(),
+        strings(&globals["policy_refusal_rules"]),
+        "globals.policy_refusal_rules"
+    );
 
     let harnesses = doc["harnesses"].as_mapping().expect("harnesses mapping");
     let want: BTreeSet<&str> = harnesses.keys().map(|name| name.as_str().expect("harness name")).collect();
@@ -100,6 +105,45 @@ fn contract_harness_defs_official() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn contract_official_quota_rules_cover_claude_codex_antigravity_and_overload() {
+    let official = official();
+    let compiled: Vec<regex::Regex> = official
+        .quota_rules()
+        .iter()
+        .map(|rule| regex::Regex::new(rule).expect("valid quota regex"))
+        .collect();
+    let matches = |line: &str| compiled.iter().any(|re| re.is_match(line));
+
+    assert!(matches("You've hit your usage limit · resets 5pm"));
+    assert!(matches("You’ve reached your weekly limit"));
+    assert!(matches(r#"RPC -32603: {"codexErrorInfo":"usageLimitExceeded"}"#));
+    assert!(matches("error: usage_limit_exceeded on current plan"));
+    assert!(matches("Individual quota reached for gemini-4-neon"));
+    assert!(matches("status: RESOURCE_EXHAUSTED (429)"));
+    assert!(matches(r#"{"type":"error","error":{"type":"rate_limit_error"}}"#));
+    assert!(matches(r#"{"type":"error","error":{"type":"overloaded_error"}}"#));
+    assert!(matches("API Error: 529 Overloaded"));
+    assert!(!matches("normal build completed in 12s with 0 warnings"));
+}
+
+#[test]
+fn contract_official_policy_refusal_rules_cover_safety_false_positives() {
+    let official = official();
+    let compiled: Vec<regex::Regex> = official
+        .policy_refusal_rules()
+        .iter()
+        .map(|rule| regex::Regex::new(rule).expect("valid policy refusal regex"))
+        .collect();
+    let matches = |line: &str| compiled.iter().any(|re| re.is_match(line));
+
+    assert!(matches("error: blocked by cyber_policy on low-level packet parser analysis"));
+    assert!(matches("I'm sorry, but I cannot assist with reverse engineering binary protocols."));
+    assert!(matches("This request violates OpenAI usage policies."));
+    assert!(matches("Codex 触发安全策略，拒绝继续执行该任务"));
+    assert!(!matches("implemented challenge-response auth handler and unit tests"));
 }
 
 #[test]

@@ -47,12 +47,12 @@ fn e07_10_desk_migrations_upgrade_a_version_1_database_without_loss() {
         .into_iter()
         .find(|record| record["db"] == json!("desk") && record["from"] == json!(1))
         .expect("desk.db migrates from version 1");
-    assert_eq!(migrated["to"], json!(4), "{migrated:?}");
+    assert_eq!(migrated["to"], json!(6), "{migrated:?}");
     assert_ne!(migrated["backup_path"], json!("none"), "a non-empty desk.db is backed up first: {migrated:?}");
 
     let conn = Connection::open_with_flags(&desk, OpenFlags::SQLITE_OPEN_READ_ONLY).expect("open the upgraded desk.db");
     let version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0)).expect("read user_version");
-    assert_eq!(version, 4);
+    assert_eq!(version, 6);
     let row: (String, String, String, i64, i64) = conn
         .query_row(
             "SELECT title, state, request, created_at, verified FROM workflows WHERE id = 'w_old'",

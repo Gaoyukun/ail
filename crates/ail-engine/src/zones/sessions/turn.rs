@@ -13,7 +13,8 @@ use super::epoch::{hand_off, handed_off, handoff_failed};
 use super::idle::arm;
 use super::inbox::{CHAT, deliver, enqueue, interrupted, unread_instructions, vacate};
 use super::inject::first_turn;
-use super::quota::{back_off, failure_hit, reply_hit};
+use super::policy;
+use super::quota::{fail_over_or_back_off, failure_hit, reply_hit};
 use super::resume::{Kept, keep};
 use super::report::{Counted, Verdict, at, check_report, stall_guard, task_binding};
 use super::schedule::postmortem;
@@ -467,10 +468,15 @@ pub(super) fn turn_ended(
     } else {
         None
     };
-    let outcome = match (&quota, cancelled) {
-        (Some(_), _) => "failed",
-        (None, true) => "cancelled",
-        (None, false) => "completed",
+    let policy = if quota.is_none() && !cancelled && turn.trigger != CHAT && !input.handoff {
+        policy::reply_hit(ctx, s, &end.stop_reason, &end.blocks, end.report.as_ref())?
+    } else {
+        None
+    };
+    let outcome = match (quota.is_some() || policy.is_some(), cancelled) {
+        (true, _) => "failed",
+        (false, true) => "cancelled",
+        (false, false) => "completed",
     };
     let usage = end.usage.as_ref();
     let token = |pick: fn(&Usage) -> Option<u64>, what: &str| -> Result<Option<i64>, EngineError> {
@@ -551,12 +557,18 @@ pub(super) fn turn_ended(
         ttft_ms: end.ttft_ms,
     });
     if let Some(line) = &quota {
-        back_off(ctx, notes, s, line)?;
+        if fail_over_or_back_off(ctx, notes, effects, appends, s, &turn.id, line)? {
+            return settle(ctx, notes, effects, &load_session(ctx, &s.id)?, "quota_failover", None);
+        }
         vacate(ctx, notes, effects, s)?;
         gate(ctx, notes, effects, &load_session(ctx, &s.id)?)?;
         arm(ctx, &s.id)?;
         orchestration::turn_lost(ctx, notes, effects, &turn.id, &format!("{QUOTA_EXHAUSTED}: {line}"))?;
         return settle(ctx, notes, effects, s, "quota_exhausted", None);
+    }
+    if let Some(plan) = policy {
+        policy::fail_over(ctx, notes, effects, appends, s, &turn.id, plan)?;
+        return settle(ctx, notes, effects, &load_session(ctx, &s.id)?, "policy_failover", None);
     }
     let idle_wake = turn.trigger == WAKE && end.tool_spans.is_empty();
     ctx.tx.execute(
@@ -882,19 +894,29 @@ pub(super) fn turn_failed(
     } else {
         None
     };
+    if quota.is_none()
+        && turn.trigger != CHAT
+        && !input.handoff
+        && let Some(plan) = policy::failure_hit(ctx, s, &failure)?
+    {
+        policy::fail_over(ctx, notes, effects, appends, s, &turn.id, plan)?;
+        return settle(ctx, notes, effects, &load_session(ctx, &s.id)?, "policy_failover", None);
+    }
     let error = format!("{}: {}", failure.code, failure.message);
     if input.handoff {
         handoff_failed(ctx, notes, s, &error)?;
     }
-    match &quota {
-        Some(line) => back_off(ctx, notes, s, line)?,
-        None => {
-            set_status(ctx, notes, s, "failed", Some(&error), "turn_failed")?;
-            ctx.tx.execute(
-                "UPDATE sessions SET restart_count = 0 WHERE id = ?1",
-                params![s.id],
-            )?;
-        }
+    if let Some(line) = &quota
+        && fail_over_or_back_off(ctx, notes, effects, appends, s, &turn.id, line)?
+    {
+        return settle(ctx, notes, effects, &load_session(ctx, &s.id)?, "quota_failover", None);
+    }
+    if quota.is_none() {
+        set_status(ctx, notes, s, "failed", Some(&error), "turn_failed")?;
+        ctx.tx.execute(
+            "UPDATE sessions SET restart_count = 0 WHERE id = ?1",
+            params![s.id],
+        )?;
     }
     vacate(ctx, notes, effects, s)?;
     gate(ctx, notes, effects, &load_session(ctx, &s.id)?)?;

@@ -462,29 +462,44 @@ async fn e07_2_llm_a_first_created_successor_starts_with_the_instruction_and_the
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn e04_7_llm_a_workflow_node_bound_to_another_client_is_refused_before_any_row() {
+async fn e04_7_llm_a_workflow_node_bound_to_another_client_borrows_that_client_and_injects_remote_workspace() {
     let dir = temp_dir();
     let bench = llm_bench_bound(dir.path(), "dev-e04-7-llm-node", CRITIC_ON_C1).await;
-    let tables = ["goals", "workflows", "sessions"];
-    let before = counts(&bench, &tables).await;
-    refused_for_another_client(
-        bench.create("Story", Some("tools/code-review"), "add search").await,
-        "tools/critic",
-        "c1",
-        "c2",
-    );
-    assert_eq!(
-        counts(&bench, &tables).await,
-        before,
-        "the review node two steps down the chain stops the Story before its first node opens"
-    );
-
-    rebind(&bench, BINDINGS).await;
     let created = bench
         .create("Story", Some("tools/code-review"), "add search")
         .await
-        .expect("a binding that names the project's client, or none, opens as usual");
-    only_effect(&created, "c2");
+        .expect("a workflow with a cross-machine reviewer opens its first node on the project client");
+    let (_, workflow_id, implement, _) = goal_created(&created);
+    assert_eq!(
+        acp_open(&created, &implement),
+        ("c2".to_string(), "claude".to_string(), settings("sonnet", "low"), Some("app".to_string())),
+    );
+    let (turn, input) = opened_turn(&bench, "c2", &implement).await;
+    let handed = bench
+        .finish("c2", &implement, &turn, input, "end_turn", Some(json!({ "state": "done", "summary": "search added" })))
+        .await;
+    let review = bench
+        .rows("SELECT id FROM sessions WHERE workflow_id = ?1 AND node_id = 'review'", &workflow_id)
+        .await[0][0]
+        .as_str()
+        .expect("review session created")
+        .to_string();
+    assert_eq!(
+        acp_open(&handed, &review),
+        ("c1".to_string(), "claude".to_string(), Settings::default(), None),
+        "the review node borrows client c1 in its local draft dir while keeping project app in sessions.project"
+    );
+    assert_eq!(bench.session(&review).await["project"], json!("app"));
+    let (_, review_input) = opened_turn(&bench, "c1", &review).await;
+    let inject = review_input.inject.as_ref().expect("first turn carries injection");
+    assert!(
+        inject
+            .items
+            .iter()
+            .any(|item| item.name == "remote_workspace" && item.value["host"] == json!("c2") && item.value["project"] == json!("app")),
+        "borrowed reviewer receives remote_workspace pointing to c2: {:?}",
+        inject.items
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -851,15 +866,21 @@ async fn e04_7_llm_router_rebuild_rejects_invalid_states() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn e04_7_llm_a_sub_session_in_a_project_runs_on_the_project_client_and_one_without_on_its_binding() {
+async fn e04_7_llm_a_sub_session_in_a_project_defaults_to_the_project_client_or_borrows_its_bound_client() {
     let dir = temp_dir();
     let bench = llm_bench_bound(dir.path(), "dev-e04-7-llm-subcall", CRITIC_ON_C1).await;
     let in_app = user_session(&bench, "c1", Some("app"), &["workspace_read", "workspace_write", "assistant_call"]).await;
 
-    let tables = ["sessions", "sub_session_calls"];
-    let before = counts(&bench, &tables).await;
-    refused_for_another_client(assistant_call(&bench, &in_app, "tools/critic").await, "tools/critic", "c1", "c2");
-    assert_eq!(counts(&bench, &tables).await, before, "no child session and no call are written");
+    let borrowed = assistant_call(&bench, &in_app, "tools/critic")
+        .await
+        .expect("a sub-session explicitly bound to c1 borrows c1 while keeping project app");
+    let critic_child = child_of(&borrowed);
+    assert_eq!(
+        acp_open(&borrowed, &critic_child),
+        ("c1".to_string(), "claude".to_string(), Settings::default(), None),
+        "explicit client_name c1 opens on c1 without requiring a local app checkout on c1"
+    );
+    assert_eq!(bench.session(&critic_child).await["project"], json!("app"));
 
     let called = assistant_call(&bench, &in_app, "tools/coder")
         .await
@@ -868,7 +889,7 @@ async fn e04_7_llm_a_sub_session_in_a_project_runs_on_the_project_client_and_one
     assert_eq!(
         acp_open(&called, &child),
         ("c2".to_string(), "claude".to_string(), settings("sonnet", "low"), Some("app".to_string())),
-        "the child works in project app, so it runs on app's client c2, not on its caller's c1"
+        "the child works in project app, so an unbound client defaults to app's client c2"
     );
 
     let free = user_session(&bench, "c2", None, &["workspace_read", "assistant_call"]).await;

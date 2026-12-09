@@ -324,7 +324,7 @@ pub(crate) fn rebuild_router(
     Ok(epoch)
 }
 
-fn close_old(s: &SessionRow, epoch: i64) -> Effect {
+pub(super) fn close_old(s: &SessionRow, epoch: i64) -> Effect {
     Effect {
         id: format!("fx_close_{}_epoch{epoch}", s.id),
         client: s.client.clone(),
@@ -361,13 +361,17 @@ fn rotating(ctx: &Ctx<'_>, s: &SessionRow) -> Result<bool, EngineError> {
 }
 
 pub(super) fn closed(ctx: &Ctx<'_>, notes: &mut Vec<Note>, effects: &mut Vec<Effect>, session_id: &str) -> Result<(), EngineError> {
-    let s = load_session(ctx, session_id)?;
+    let mut s = load_session(ctx, session_id)?;
     if !rotating(ctx, &s)? {
         return Ok(());
     }
     if s.task_state.as_deref() == Some(TERMINATED) {
         set_status(ctx, notes, &s, "ready", None, "terminated")?;
         return vacate(ctx, notes, effects, &s);
+    }
+    if let Some((to_client, trigger)) = super::policy::pending_client_hop(ctx, &s)? {
+        super::policy::hop_client(ctx, notes, &s, &to_client, &trigger)?;
+        s = load_session(ctx, session_id)?;
     }
     reopen(ctx, effects, &s)
 }
@@ -377,7 +381,7 @@ fn stored<T: DeserializeOwned>(s: &SessionRow, what: &str, text: &str) -> Result
         .map_err(|e| EngineError::new(INVALID_ARGUMENT, format!("session {} keeps {what} that do not parse ({e}): {text}", s.id)))
 }
 
-fn reopen(ctx: &Ctx<'_>, effects: &mut Vec<Effect>, s: &SessionRow) -> Result<(), EngineError> {
+pub(super) fn reopen(ctx: &Ctx<'_>, effects: &mut Vec<Effect>, s: &SessionRow) -> Result<(), EngineError> {
     let def = ctx
         .official
         .harness(&s.harness)

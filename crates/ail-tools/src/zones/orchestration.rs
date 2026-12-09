@@ -93,6 +93,7 @@ pub(crate) fn specs() -> Vec<ToolSpec> {
                     "task_id": text("the task record the workflow binds to exclusively"),
                     "depends_on": ids("sibling workflow ids of the same graph that must be done first"),
                     "basis": ids("done explore sibling workflow ids this execute workflow builds on"),
+                    "target_paths": ids("optional repo-relative file or directory paths to serialize concurrent edits in the same project"),
                     "replaces": text("a workflow this one replaces"),
                     "idempotency_key": text("repeat a call safely: the same key and request return the same receipt")
                 },

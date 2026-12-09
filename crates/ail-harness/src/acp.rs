@@ -91,7 +91,7 @@ impl AcpAdapter {
         put_path_first(&mut env, &request.mcp.program)?;
         let mut env_json = self.def.env_json.clone();
         if let Err(failure) =
-            prep::prepare(&self.def, &*self.tree, &cwd, &env, &mut env_json).await
+            prep::prepare(&self.def, &*self.tree, &cwd, &mut env, &mut env_json).await
         {
             tracing::error!(
                 event = "harness.prep_failed",
@@ -543,6 +543,29 @@ impl AcpSession {
         }
     }
 
+    fn watchdog_deadline(&self) -> Option<(Instant, bool)> {
+        let snap = self.wire.watchdog()?;
+        let report_grace = (self.def.zombie_report_grace_ms > 0)
+            .then(|| Duration::from_millis(self.def.zombie_report_grace_ms));
+        let idle_limit = (self.def.turn_idle_timeout_ms > 0)
+            .then(|| Duration::from_millis(self.def.turn_idle_timeout_ms));
+        if snap.tools_active {
+            let recheck = match (report_grace, idle_limit) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            }?;
+            return Some((Instant::now() + recheck, false));
+        }
+        if snap.report_ready
+            && let Some(grace) = report_grace
+        {
+            return Some((snap.last_activity + grace, true));
+        }
+        idle_limit.map(|limit| (snap.last_activity + limit, false))
+    }
+
     async fn wait_prompt(
         &self,
         sent: impl Future<Output = Result<PromptResponse, RpcFailure>>,
@@ -556,9 +579,20 @@ impl AcpSession {
                 Some(Stop::Cancelled { at }) => Some(at + grace),
                 None => None,
             };
+            let watchdog = if deadline.is_none() {
+                self.watchdog_deadline()
+            } else {
+                None
+            };
             let expired = async {
                 match deadline {
                     Some(deadline) => sleep_until(deadline).await,
+                    None => std::future::pending().await,
+                }
+            };
+            let watchdog_expired = async {
+                match watchdog {
+                    Some((at, _)) => sleep_until(at).await,
                     None => std::future::pending().await,
                 }
             };
@@ -569,11 +603,59 @@ impl AcpSession {
                     changed.expect("the running turn keeps its stop sender");
                 }
                 () = expired => return Err(self.grace_expired().await),
+                () = watchdog_expired => {
+                    if let Some((due_at, harvest_report)) = self.watchdog_deadline()
+                        && Instant::now() >= due_at
+                        && let Some(snap) = self.wire.watchdog()
+                        && !snap.tools_active
+                    {
+                        if harvest_report && snap.report_ready {
+                            tracing::warn!(
+                                event = "harness.zombie_report_harvested",
+                                instance = %self.instance,
+                                session_id = %self.session,
+                                zombie_report_grace_ms = self.def.zombie_report_grace_ms,
+                            );
+                            let _ = self.peer.cx.send_notification(CancelNotification::new(self.external.clone()));
+                            self.close_tree().await?;
+                            let synthesized: PromptResponse = serde_json::from_value(serde_json::json!({
+                                "stopReason": "end_turn"
+                            }))
+                            .expect("valid end_turn PromptResponse");
+                            return Ok(Ok(synthesized));
+                        }
+                        if !harvest_report {
+                            return Err(self.idle_timed_out().await);
+                        }
+                    }
+                }
                 _ = self.peer.adapter.wait_exit() => {
                     self.close_tree().await?;
                     return Ok(sent.await);
                 }
             }
+        }
+    }
+
+    async fn idle_timed_out(&self) -> HarnessError {
+        tracing::warn!(
+            event = "harness.turn_idle_timeout",
+            instance = %self.instance,
+            session_id = %self.session,
+            turn_idle_timeout_ms = self.def.turn_idle_timeout_ms,
+        );
+        let output_tail = self.peer.adapter.output_tail().await;
+        match self.close_tree().await {
+            Ok(_) => {
+                let exit = self.peer.adapter.exited();
+                HarnessError::TurnFailed {
+                    reason: "timeout".to_string(),
+                    exit_code: exit.as_ref().and_then(|exit| exit.code),
+                    signal: exit.as_ref().and_then(|exit| exit.signal),
+                    output_tail,
+                }
+            }
+            Err(error) => error,
         }
     }
 
