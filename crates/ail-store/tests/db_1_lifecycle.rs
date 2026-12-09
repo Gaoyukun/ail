@@ -173,7 +173,7 @@ fn db_1_failed_migration_rolls_back_and_names_the_backup() {
     let StoreError::MigrationFailed {
         db: "desk",
         from: 0,
-        to: 4,
+        to: 5,
         backup_path: Some(backup),
         ..
     } = &err

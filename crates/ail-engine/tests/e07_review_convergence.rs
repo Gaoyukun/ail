@@ -137,6 +137,7 @@ async fn orchestrator_mid_flight_done_with_only_verified_running_children_fast_h
                 task_id: None,
                 depends_on: Vec::new(),
                 basis: Vec::new(),
+                target_paths: Vec::new(),
                 replaces: None,
                 idempotency_key: None,
             }),

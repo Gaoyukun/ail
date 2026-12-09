@@ -56,6 +56,8 @@ pub struct Dispatch {
     pub task_id: Option<String>,
     pub depends_on: Vec<String>,
     pub basis: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub target_paths: Vec<String>,
     pub replaces: Option<String>,
     pub idempotency_key: Option<String>,
 }

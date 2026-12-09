@@ -113,6 +113,7 @@ fn request(template: &str, task: Option<&str>, replaces: Option<&str>) -> Dispat
         task_id: task.map(str::to_string),
         depends_on: Vec::new(),
         basis: Vec::new(),
+        target_paths: Vec::new(),
         replaces: replaces.map(str::to_string),
         idempotency_key: None,
     }

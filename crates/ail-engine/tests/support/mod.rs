@@ -1037,6 +1037,7 @@ pub fn work(template: &str, title: &str) -> Dispatch {
         task_id: None,
         depends_on: Vec::new(),
         basis: Vec::new(),
+        target_paths: Vec::new(),
         replaces: None,
         idempotency_key: None,
     }

@@ -55,6 +55,8 @@ struct WorkflowArgs {
     depends_on: Vec<String>,
     #[serde(default)]
     basis: Vec<String>,
+    #[serde(default)]
+    target_paths: Vec<String>,
     replaces: Option<String>,
     idempotency_key: Option<String>,
 }
@@ -253,6 +255,7 @@ async fn dispatch_worker(hub: &Arc<Hub>, ctx: &ToolCtx, args: Map<String, Value>
         task_id: args.task_id,
         depends_on: args.depends_on,
         basis: args.basis,
+        target_paths: args.target_paths,
         replaces: args.replaces,
         idempotency_key: args.idempotency_key,
     });

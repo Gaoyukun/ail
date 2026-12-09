@@ -82,6 +82,7 @@ struct WorkflowFacts {
 struct GoalWorkflow {
     state: String,
     leaf: bool,
+    path_queued: bool,
 }
 
 struct GoalFacts {
@@ -137,7 +138,7 @@ fn derive_goal(facts: &GoalFacts) -> (&'static str, bool) {
             ("failed", false)
         } else if any(&["waiting"]) {
             ("waiting", false)
-        } else if any(&["running", "queued", "blocked"]) {
+        } else if any(&["running", "queued", "blocked"]) || facts.workflows.iter().any(|w| w.path_queued) {
             ("running", false)
         } else {
             ("failed", true)
@@ -215,18 +216,33 @@ fn goal_facts(conn: &Connection, goal_id: &str) -> Result<GoalFacts, EngineError
     if ![STORY, EPIC, PLAYBOOK].contains(&kind.as_str()) {
         return Err(EngineError::new(INVALID_ARGUMENT, format!("goal {goal_id} has kind {kind:?}")));
     }
-    let workflows = conn
+    let raw_workflows = conn
         .prepare(
-            "SELECT w.state, NOT EXISTS (SELECT 1 FROM workflow_edges e WHERE e.from_id = w.id AND e.kind = 'depends_on') \
+            "SELECT w.id, w.state, \
+             NOT EXISTS (SELECT 1 FROM workflow_edges e WHERE e.from_id = w.id AND e.kind = 'depends_on'), \
+             w.verified = 1 AND w.target_paths <> '[]' \
+             AND NOT EXISTS (SELECT 1 FROM workflow_edges d JOIN workflows p ON p.id = d.from_id \
+                             WHERE d.to_id = w.id AND d.kind = 'depends_on' AND p.state <> 'done') \
              FROM workflows w WHERE w.goal_id = ?1",
         )?
         .query_map(params![goal_id], |row| {
-            Ok(GoalWorkflow {
-                state: row.get(0)?,
-                leaf: row.get(1)?,
-            })
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, bool>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
         })?
         .collect::<Result<Vec<_>, _>>()?;
+    let mut workflows = Vec::with_capacity(raw_workflows.len());
+    for (wid, state, leaf, check_path) in raw_workflows {
+        let path_queued = state == "pending" && check_path && dispatch::target_paths_busy_on_conn(conn, &wid)?;
+        workflows.push(GoalWorkflow {
+            state,
+            leaf,
+            path_queued,
+        });
+    }
     let architect: Option<String> = conn
         .query_row(
             "SELECT state FROM workflows WHERE goal_id = ?1 AND role_class = 'architect' AND replaced = 0 \
@@ -386,6 +402,9 @@ pub(super) fn moved(
     if to == "done" {
         start_successors(ctx, notes, effects, workflow_id)?;
     }
+    if TERMINAL.contains(&to) {
+        start_path_waiters(ctx, notes, effects, workflow_id)?;
+    }
     if let Some(parent) = &parent {
         settle(ctx, notes, effects, parent, &format!("child {workflow_id} {to}"), None)?;
     }
@@ -481,4 +500,32 @@ pub(super) fn goal_noted(ctx: &Ctx<'_>, notes: &mut Vec<Note>, goal_id: &str, fr
         json!({ "from": from, "to": to, "trigger": trigger }),
     )?;
     escalation_ratio::finished(ctx, notes, goal_id, to)
+}
+
+fn start_path_waiters(ctx: &Ctx<'_>, notes: &mut Vec<Note>, effects: &mut Vec<Effect>, workflow_id: &str) -> Result<(), EngineError> {
+    let (project, raw): (String, String) = ctx.tx.query_row(
+        "SELECT project, target_paths FROM workflows WHERE id = ?1",
+        params![workflow_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if raw == "[]" {
+        return Ok(());
+    }
+    let candidates = ctx
+        .tx
+        .prepare(
+            "SELECT w.id FROM workflows w \
+             WHERE w.project = ?1 AND w.id <> ?2 AND w.state = 'pending' AND w.verified = 1 AND w.target_paths <> '[]' \
+             AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.workflow_id = w.id) \
+             AND NOT EXISTS (SELECT 1 FROM worktrees t WHERE t.workflow_id = w.id AND t.state = 'active') \
+             ORDER BY w.created_at, w.id",
+        )?
+        .query_map(params![project, workflow_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    for waiter in candidates {
+        if dispatch::startable(ctx, &waiter)? {
+            dispatch::start(ctx, notes, effects, &waiter, "target_paths_free")?;
+        }
+    }
+    Ok(())
 }

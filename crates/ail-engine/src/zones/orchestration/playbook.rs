@@ -107,6 +107,7 @@ pub(super) fn create(ctx: &Ctx<'_>, goal: NewGoal) -> Result<Outcome, EngineErro
                 request: &request,
                 depends_on: &depends_on,
                 basis: &[],
+                target_paths: &[],
                 replaces: None,
             },
         )?;
